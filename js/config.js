@@ -7,7 +7,7 @@ window.EVENT_CONFIG = {
   // Live Multi-Device Cloud Backend (Google Apps Script Web App URL)
   // Paste your deployed https://script.google.com/macros/s/.../exec URL here and push to GitHub
   // so edits & registrations from ANY device sync immediately for everyone + auto-email Entry Passes via Gmail!
-  cloudApiUrl: "",
+  cloudApiUrl: "https://script.google.com/macros/s/AKfycbxh7Z28ohsJGpD0CyrZRKXou1pLs4WMvsHFzsV3uRAFyQBoSgqaZW41f2rc2nuqXTfP/exec",
 
   // Static fallback files inside this GitHub repository (used before cloudApiUrl is set).
   settingsDataUrl: "data/settings.json",
