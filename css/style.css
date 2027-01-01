@@ -1,47 +1,49 @@
 :root {
   color-scheme: dark;
-  --outer-bg: #070e19;
-  --bg: #0c1422;
-  --header-bg: #101d2d;
-  --paper: #131f31;
-  --tile: #1a2a40;
-  --input-bg: #0a1321;
-  --btn-bg: #1b2a40;
-  --line: #2b3d54;
-  --line-strong: #34485f;
-  --line-soft: #223247;
-  --ink: #f4f8ff;
-  --label: #dfebfa;
-  --muted: #afc1d7;
-  --sub-muted: #b5c4d6;
-  --orange: #ff8650;
-  --orange-hover: #ff9856;
-  --orange-ink: #201208;
-  --link: #ffa274;
-  --eyebrow: #ffae7a;
-  --step-active: #ffab78;
-  --slash: #ffd169;
-  --slash-shadow: #9c7530;
-  --live-bg: #103a34;
-  --live-ink: #69e0ae;
-  --closed-bg: #3a2921;
-  --closed-ink: #ffae7a;
-  --hold-bg: #32271f;
-  --hold-ink: #ffbf86;
-  --alert-bg: #462a1b;
-  --alert-info-bg: #233b55;
-  --alert-ink: #ffd4ac;
-  --focus: #ff9f6b;
+  /* Crazy Crawler Logo Palette: Matte Charcoal + Racing Yellow + Motorsport Red */
+  --outer-bg: #0c0c0d;
+  --bg: #131316;
+  --header-bg: #19191d;
+  --paper: #1c1c21;
+  --tile: #252429;
+  --input-bg: #111114;
+  --btn-bg: #27262b;
+  --line: #35322a;
+  --line-strong: #464236;
+  --line-soft: #2a2822;
+  --ink: #f8f7f4;
+  --label: #eeece5;
+  --muted: #b6b2a6;
+  --sub-muted: #c6c1b4;
+  --orange: #f7ce16;
+  --orange-hover: #ffe047;
+  --orange-ink: #161306;
+  --brand-red: #e52229;
+  --link: #ffd94a;
+  --eyebrow: #f7ce16;
+  --step-active: #ffe047;
+  --slash: #f7ce16;
+  --slash-shadow: #e52229;
+  --live-bg: #113526;
+  --live-ink: #6ae6b1;
+  --closed-bg: #3b1719;
+  --closed-ink: #ff878c;
+  --hold-bg: #2e2712;
+  --hold-ink: #ffe066;
+  --alert-bg: #3d1619;
+  --alert-info-bg: #2d2612;
+  --alert-ink: #ffb8bc;
+  --focus: #f7ce16;
 
   /* Live rules panel tokens */
-  --rules-bg: #101a2a;
-  --rules-panel: #172438;
-  --rules-line: #314259;
-  --rules-accent: #ff9963;
-  --rules-muted: #bfcede;
-  --rules-penalty: #ffe08a;
-  --rules-live-bg: #0a2016;
-  --rules-live-line: #246b48;
+  --rules-bg: #151519;
+  --rules-panel: #1f1f24;
+  --rules-line: #38342b;
+  --rules-accent: #f7ce16;
+  --rules-muted: #c6c2b7;
+  --rules-penalty: #ffe066;
+  --rules-live-bg: #0f291c;
+  --rules-live-line: #236647;
   --rules-live-ink: #9bf5c4;
 }
 
@@ -81,7 +83,7 @@ body.racepage {
 }
 
 #race a:hover {
-  color: #ffc1a1;
+  color: #ffec99;
 }
 
 #race a.go,
@@ -117,7 +119,7 @@ body.racepage {
   top: 0;
   z-index: 20;
   background: var(--header-bg);
-  border-bottom: 1px solid #334459;
+  border-bottom: 1px solid #35322a;
   padding: 9px 12px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content;
@@ -144,8 +146,8 @@ body.racepage {
 
 /* Edit Mode Toolbar */
 .editorBar {
-  background: #17263b;
-  border-bottom: 1px solid rgba(255, 134, 80, 0.4);
+  background: #211f17;
+  border-bottom: 1px solid rgba(247, 206, 22, 0.42);
   padding: 10px 14px;
   display: flex;
   flex-direction: column;
@@ -211,14 +213,14 @@ body.racepage {
 }
 
 .btn.danger {
-  background: #3a1d22;
-  border-color: #6b303a;
-  color: #ffc2c9;
+  background: #3d1518;
+  border-color: #7d242a;
+  color: #ffd0d2;
 }
 
 .btn.danger:hover:not(:disabled) {
-  background: #4e252c;
-  border-color: #8b3f4c;
+  background: #541b20;
+  border-color: #a62c34;
 }
 
 /* Editable Segment Styling */
@@ -244,9 +246,9 @@ body.racepage {
   display: none;
   align-items: center;
   gap: 5px;
-  background: #273b56;
-  color: #ffd3b3;
-  border: 1px solid rgba(255, 134, 80, 0.55);
+  background: #2a271d;
+  color: #ffe373;
+  border: 1px solid rgba(247, 206, 22, 0.55);
   border-radius: 9px;
   padding: 5px 10px;
   min-height: 31px;
@@ -265,7 +267,7 @@ body.racepage {
   top: 10px;
   right: 10px;
   z-index: 6;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
 }
 
 body.edit-mode .segEditBtn {
@@ -283,12 +285,12 @@ body.edit-mode .editOnlyBtn {
 }
 
 body.edit-mode .editableCard {
-  border-color: rgba(255, 134, 80, 0.55) !important;
-  box-shadow: 0 0 0 1px rgba(255, 134, 80, 0.16);
+  border-color: rgba(247, 206, 22, 0.55) !important;
+  box-shadow: 0 0 0 1px rgba(247, 206, 22, 0.16);
 }
 
 body.edit-mode .editableBlock {
-  outline: 1px dashed rgba(255, 134, 80, 0.45);
+  outline: 1px dashed rgba(247, 206, 22, 0.45);
   outline-offset: 6px;
   border-radius: 12px;
 }
@@ -355,8 +357,8 @@ body.edit-mode .editableBlock {
 }
 
 .pageNumBtn:hover:not(:disabled) {
-  background: #23354f;
-  border-color: #48617f;
+  background: #333128;
+  border-color: #635c46;
 }
 
 .pageNumBtn.active {
@@ -424,7 +426,7 @@ body.edit-mode .editableBlock {
   justify-content: flex-end;
   gap: 10px;
   padding: 12px 16px;
-  background: #0f1b2b;
+  background: #151519;
   border-top: 1px solid var(--line);
 }
 
@@ -467,7 +469,7 @@ body.edit-mode .editableBlock {
   height: 64px;
   object-fit: contain;
   border-radius: 9px;
-  background: #080f19;
+  background: #111113;
   border: 1px solid var(--line);
   flex-shrink: 0;
 }
@@ -571,7 +573,7 @@ body.edit-mode .editableBlock {
 }
 
 .setupStepsBox code {
-  background: #1a2a40;
+  background: #2a271d;
   color: var(--slash);
   padding: 1px 6px;
   border-radius: 5px;
@@ -592,8 +594,8 @@ body.edit-mode .editableBlock {
   width: 40px;
   height: 40px;
   border-radius: 9px;
-  border: 1px solid #2b3d54;
-  background: #1c1c1c;
+  border: 1px solid #464133;
+  background: #1a1a1a;
   object-fit: cover;
   flex-shrink: 0;
   display: block;
@@ -699,9 +701,9 @@ p {
   width: 100%;
   max-height: 52dvh;
   object-fit: contain;
-  background: #080f19;
+  background: #121214;
   border-radius: 16px;
-  border: 1px solid #1e2d42;
+  border: 1px solid #35322a;
   margin: 0 0 14px;
   display: block;
 }
@@ -821,13 +823,13 @@ progress {
   height: 7px;
   border: none;
   border-radius: 10px;
-  background: #33435a;
+  background: #333028;
   overflow: hidden;
   display: block;
 }
 
 progress::-webkit-progress-bar {
-  background: #33435a;
+  background: #333028;
   border-radius: 10px;
 }
 
@@ -877,8 +879,8 @@ button:disabled {
 }
 
 .btn:hover:not(:disabled) {
-  background: #23354f;
-  border-color: #48617f;
+  background: #333138;
+  border-color: #5c5746;
 }
 
 .btn:active:not(:disabled) {
@@ -1068,8 +1070,8 @@ button:disabled {
 }
 
 .ruleCard {
-  background: linear-gradient(160deg, #111d27, #0b1219);
-  border: 1px solid #26384e;
+  background: linear-gradient(160deg, #1f1f24, #141417);
+  border: 1px solid #312e26;
   border-radius: 12px;
   padding: 13px 14px;
   margin-bottom: 10px;
@@ -1132,7 +1134,7 @@ button:disabled {
   letter-spacing: 0.05em;
   color: var(--rules-muted);
   padding: 6px 4px;
-  border-bottom: 1px solid #24354a;
+  border-bottom: 1px solid #333028;
 }
 
 .penaltyTable th:last-child,
@@ -1142,7 +1144,7 @@ button:disabled {
 
 .penaltyTable td {
   padding: 8px 4px;
-  border-bottom: 1px solid rgba(49, 66, 89, 0.45);
+  border-bottom: 1px solid rgba(70, 66, 54, 0.45);
   color: var(--ink);
   font-weight: 700;
 }
@@ -1158,7 +1160,7 @@ button:disabled {
 
 .ruleFootnote {
   font-size: 12px !important;
-  color: #93a9c4 !important;
+  color: #9e9a8f !important;
   margin-top: 8px !important;
 }
 
@@ -1198,7 +1200,7 @@ button:disabled {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #1d2c42;
+  background: #2c2a24;
   color: var(--muted);
   font-size: 12px;
   font-weight: 800;
@@ -1291,7 +1293,7 @@ textarea {
 
 input::placeholder,
 textarea::placeholder {
-  color: #6e839e;
+  color: #7c786e;
 }
 
 input[type="file"] {
@@ -1299,7 +1301,7 @@ input[type="file"] {
   padding: 11px 12px;
   background: var(--input-bg);
   color: var(--muted);
-  border: 1px dashed #415873;
+  border: 1px dashed #524d3f;
   border-radius: 12px;
   font: 500 14px/1.4 system-ui, -apple-system, sans-serif;
   cursor: pointer;
@@ -1317,14 +1319,14 @@ input[type="file"]::file-selector-button {
 }
 
 input[type="file"]::file-selector-button:hover {
-  background: #243752;
+  background: #35333a;
 }
 
 .filePreview {
   margin-top: 8px;
   padding: 9px 12px;
-  background: #0e1a2b;
-  border: 1px solid #2b425c;
+  background: #19191d;
+  border: 1px solid #444033;
   border-radius: 10px;
   font-size: 13px;
   color: var(--live-ink);
@@ -1479,7 +1481,7 @@ img.payment {
   border-radius: 12px;
   background: var(--alert-bg);
   color: var(--alert-ink);
-  border: 1px solid rgba(255, 134, 80, 0.3);
+  border: 1px solid rgba(229, 34, 41, 0.42);
   font-size: 14px;
   font-weight: 600;
   line-height: 1.4;
@@ -1491,8 +1493,8 @@ img.payment {
 
 #alertBar[aria-busy="true"] {
   background: var(--alert-info-bg);
-  color: #dbeeff;
-  border-color: rgba(130, 185, 255, 0.35);
+  color: #fff0a8;
+  border-color: rgba(247, 206, 22, 0.42);
 }
 
 /* Print Styles for Entry Pass PDF Export */

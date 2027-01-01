@@ -723,22 +723,22 @@
     ];
     const text = lines.join("\n");
     const html = `
-      <div style="font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:0 auto;background:#0c1422;color:#f4f8ff;padding:24px;border-radius:14px;border:1px solid #2b3d54;">
-        <p style="margin:0 0 4px;color:#ffae7a;font-size:12px;font-weight:800;letter-spacing:1px;text-transform:uppercase;">${escapeHtml(cfg.brand.title)} · ENTRY PASS</p>
-        <h2 style="margin:0 0 4px;color:#f4f8ff;">${escapeHtml(ev.title)}</h2>
-        <p style="margin:0 0 16px;color:#afc1d7;font-size:14px;">${escapeHtml(ev.dateText)} · ${escapeHtml(ev.venue)}</p>
-        <div style="background:#0a1321;border:1px solid #34485f;border-radius:10px;padding:12px 14px;margin-bottom:16px;">
-          <div style="font-size:12px;color:#afc1d7;">Private Pass Code</div>
-          <div style="font-family:monospace;font-size:20px;font-weight:800;color:#ffd169;letter-spacing:2px;">${escapeHtml(entry.code)}</div>
+      <div style="font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:0 auto;background:#131316;color:#f8f7f4;padding:24px;border-radius:14px;border:1px solid #35322a;border-top:4px solid #f7ce16;">
+        <p style="margin:0 0 4px;color:#f7ce16;font-size:12px;font-weight:800;letter-spacing:1px;text-transform:uppercase;">${escapeHtml(cfg.brand.title)} · ENTRY PASS</p>
+        <h2 style="margin:0 0 4px;color:#f8f7f4;">${escapeHtml(ev.title)}</h2>
+        <p style="margin:0 0 16px;color:#b6b2a6;font-size:14px;">${escapeHtml(ev.dateText)} · ${escapeHtml(ev.venue)}</p>
+        <div style="background:#111114;border:1px solid #464236;border-radius:10px;padding:12px 14px;margin-bottom:16px;">
+          <div style="font-size:12px;color:#b6b2a6;">Private Pass Code</div>
+          <div style="font-family:monospace;font-size:20px;font-weight:800;color:#f7ce16;letter-spacing:2px;">${escapeHtml(entry.code)}</div>
         </div>
         <table style="width:100%;border-collapse:collapse;font-size:14px;">
-          <tr><td style="padding:6px 0;color:#afc1d7;">Race Number</td><td style="padding:6px 0;text-align:right;font-weight:700;color:#ff8650;">#${escapeHtml(entry.raceNumber)}</td></tr>
-          <tr><td style="padding:6px 0;color:#afc1d7;">${isTeam() ? "Team Name" : "Driver Name"}</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtml(entry.name)}</td></tr>
-          <tr><td style="padding:6px 0;color:#afc1d7;">Status</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtml(entry.status)}</td></tr>
-          <tr><td style="padding:6px 0;color:#afc1d7;">Payment</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtml(entry.paymentMethod)} (${escapeHtml(entry.paymentStatus)})</td></tr>
-          <tr><td style="padding:6px 0;color:#afc1d7;">WhatsApp</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtml(entry.phone)}</td></tr>
+          <tr><td style="padding:6px 0;color:#b6b2a6;">Race Number</td><td style="padding:6px 0;text-align:right;font-weight:700;color:#f7ce16;">#${escapeHtml(entry.raceNumber)}</td></tr>
+          <tr><td style="padding:6px 0;color:#b6b2a6;">${isTeam() ? "Team Name" : "Driver Name"}</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtml(entry.name)}</td></tr>
+          <tr><td style="padding:6px 0;color:#b6b2a6;">Status</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtml(entry.status)}</td></tr>
+          <tr><td style="padding:6px 0;color:#b6b2a6;">Payment</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtml(entry.paymentMethod)} (${escapeHtml(entry.paymentStatus)})</td></tr>
+          <tr><td style="padding:6px 0;color:#b6b2a6;">WhatsApp</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtml(entry.phone)}</td></tr>
         </table>
-        <p style="margin:16px 0 0;font-size:12.5px;color:#afc1d7;">Show this entry pass at check-in. <a href="${escapeHtml(pageUrl)}" style="color:#ffa274;">Open event page</a></p>
+        <p style="margin:16px 0 0;font-size:12.5px;color:#b6b2a6;">Show this entry pass at check-in. <a href="${escapeHtml(pageUrl)}" style="color:#ffd94a;">Open event page</a></p>
       </div>`;
     return { subject, text, html, pageUrl };
   }
