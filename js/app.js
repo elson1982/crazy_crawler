@@ -27,6 +27,7 @@
     "Name",
     "Team Members",
     "WhatsApp",
+    "Email",
     "Payment Method",
     "Payment Status",
     "Status",
@@ -70,6 +71,17 @@
         hideEditButton: false,
       };
     }
+    if (!cfg.email) {
+      cfg.email = {
+        provider: "none",
+        fromName: "CRAZY CRAWLER",
+        replyTo: "",
+        emailjsServiceId: "",
+        emailjsTemplateId: "",
+        emailjsPublicKey: "",
+        webhookUrl: "",
+      };
+    }
     if (!ov) return;
     if (ov.brand) cfg.brand = { ...cfg.brand, ...ov.brand };
     if (ov.event) cfg.event = { ...cfg.event, ...ov.event };
@@ -77,6 +89,7 @@
     if (Array.isArray(ov.stages)) cfg.stages = ov.stages;
     if (ov.rules) cfg.rules = { ...cfg.rules, ...ov.rules };
     if (ov.access) cfg.access = { ...cfg.access, ...ov.access };
+    if (ov.email) cfg.email = { ...cfg.email, ...ov.email };
   }
 
   loadLocalOverridesIntoCfg();
@@ -104,6 +117,7 @@
     excelSyncPill: $("excelSyncPill"),
     openExcelStorageBtn: $("openExcelStorageBtn"),
     saveExcelNowBtn: $("saveExcelNowBtn"),
+    openEmailSettingsBtn: $("openEmailSettingsBtn"),
     openAccessModalBtn: $("openAccessModalBtn"),
     resetDefaultsBtn: $("resetDefaultsBtn"),
     lockEditBtn: $("lockEditBtn"),
@@ -158,6 +172,7 @@
     identity: $("identity"),
     identityFields: $("identityFields"),
     phoneInput: $("phoneInput"),
+    emailInput: $("emailInput"),
     nextStep: $("nextStep"),
     review: $("review"),
     recapRows: $("recapRows"),
@@ -188,6 +203,9 @@
     ticketSubMeta: $("ticketSubMeta"),
     ticketPassCode: $("ticketPassCode"),
     copyCodeBtn: $("copyCodeBtn"),
+    ticketEmailBanner: $("ticketEmailBanner"),
+    ticketEmailStatusText: $("ticketEmailStatusText"),
+    resendEmailBtn: $("resendEmailBtn"),
     ticketMetaRows: $("ticketMetaRows"),
     editRegBtn: $("editRegBtn"),
     confirmAttendanceBtn: $("confirmAttendanceBtn"),
@@ -676,6 +694,230 @@
   }
 
   /* ============================================
+   * Entry Pass Email Delivery (EmailJS / Webhook / Mailto)
+   * ============================================ */
+
+  function buildEntryPassEmailPayload(entry) {
+    const ev = cfg.event;
+    const subject = `Entry Pass — ${ev.title} (#${entry.raceNumber} · ${entry.code})`;
+    const pageUrl = window.location.href.split("?")[0].split("#")[0];
+    const lines = [
+      `${cfg.brand.title} — ${ev.title}`,
+      `${ev.dateText} · ${ev.venue}`,
+      ``,
+      `YOUR ENTRY PASS`,
+      `----------------------------------------`,
+      `Race Number   : #${entry.raceNumber}`,
+      `${isTeam() ? "Team Name     " : "Driver Name   "}: ${entry.name}`,
+      ...(isTeam() && Array.isArray(entry.members) && entry.members.length
+        ? [`Team Members  : ${entry.members.join(", ")}`]
+        : []),
+      `Private Code  : ${entry.code}`,
+      `Status        : ${entry.status}`,
+      `Payment       : ${entry.paymentMethod} (${entry.paymentStatus})`,
+      `WhatsApp      : ${entry.phone}`,
+      `Email         : ${entry.email || "-"}`,
+      `----------------------------------------`,
+      `Keep your private pass code safe. Show this pass at event check-in.`,
+      `Event page: ${pageUrl}`,
+    ];
+    const text = lines.join("\n");
+    const html = `
+      <div style="font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:0 auto;background:#0c1422;color:#f4f8ff;padding:24px;border-radius:14px;border:1px solid #2b3d54;">
+        <p style="margin:0 0 4px;color:#ffae7a;font-size:12px;font-weight:800;letter-spacing:1px;text-transform:uppercase;">${escapeHtml(cfg.brand.title)} · ENTRY PASS</p>
+        <h2 style="margin:0 0 4px;color:#f4f8ff;">${escapeHtml(ev.title)}</h2>
+        <p style="margin:0 0 16px;color:#afc1d7;font-size:14px;">${escapeHtml(ev.dateText)} · ${escapeHtml(ev.venue)}</p>
+        <div style="background:#0a1321;border:1px solid #34485f;border-radius:10px;padding:12px 14px;margin-bottom:16px;">
+          <div style="font-size:12px;color:#afc1d7;">Private Pass Code</div>
+          <div style="font-family:monospace;font-size:20px;font-weight:800;color:#ffd169;letter-spacing:2px;">${escapeHtml(entry.code)}</div>
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:14px;">
+          <tr><td style="padding:6px 0;color:#afc1d7;">Race Number</td><td style="padding:6px 0;text-align:right;font-weight:700;color:#ff8650;">#${escapeHtml(entry.raceNumber)}</td></tr>
+          <tr><td style="padding:6px 0;color:#afc1d7;">${isTeam() ? "Team Name" : "Driver Name"}</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtml(entry.name)}</td></tr>
+          <tr><td style="padding:6px 0;color:#afc1d7;">Status</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtml(entry.status)}</td></tr>
+          <tr><td style="padding:6px 0;color:#afc1d7;">Payment</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtml(entry.paymentMethod)} (${escapeHtml(entry.paymentStatus)})</td></tr>
+          <tr><td style="padding:6px 0;color:#afc1d7;">WhatsApp</td><td style="padding:6px 0;text-align:right;font-weight:700;">${escapeHtml(entry.phone)}</td></tr>
+        </table>
+        <p style="margin:16px 0 0;font-size:12.5px;color:#afc1d7;">Show this entry pass at check-in. <a href="${escapeHtml(pageUrl)}" style="color:#ffa274;">Open event page</a></p>
+      </div>`;
+    return { subject, text, html, pageUrl };
+  }
+
+  function openMailtoForEntry(entry) {
+    if (!entry || !entry.email) return;
+    const { subject, text } = buildEntryPassEmailPayload(entry);
+    const mailtoUrl = `mailto:${encodeURIComponent(entry.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
+    window.location.href = mailtoUrl;
+  }
+
+  async function sendEntryPassEmail(entry, { triggerManualMailto = false } = {}) {
+    if (!entry || !entry.email) {
+      return { sent: false, mode: "none", message: "No email address on this entry." };
+    }
+
+    const em = cfg.email || {};
+    const payload = buildEntryPassEmailPayload(entry);
+
+    if (em.provider === "emailjs" && em.emailjsServiceId && em.emailjsTemplateId && em.emailjsPublicKey) {
+      try {
+        const resp = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            service_id: em.emailjsServiceId,
+            template_id: em.emailjsTemplateId,
+            user_id: em.emailjsPublicKey,
+            template_params: {
+              to_email: entry.email,
+              to_name: entry.name,
+              from_name: em.fromName || cfg.brand.title,
+              reply_to: em.replyTo || "",
+              subject: payload.subject,
+              event_title: cfg.event.title,
+              event_date: cfg.event.dateText,
+              event_venue: cfg.event.venue,
+              race_number: `#${entry.raceNumber}`,
+              pass_code: entry.code,
+              status: entry.status,
+              payment_method: entry.paymentMethod,
+              payment_status: entry.paymentStatus,
+              whatsapp: entry.phone,
+              message: payload.text,
+            },
+          }),
+        });
+        if (!resp.ok) {
+          const errText = await resp.text().catch(() => `HTTP ${resp.status}`);
+          throw new Error(errText || `HTTP ${resp.status}`);
+        }
+        return { sent: true, mode: "emailjs", sentAt: Date.now() };
+      } catch (err) {
+        return { sent: false, mode: "emailjs", error: err.message };
+      }
+    }
+
+    if (em.provider === "webhook" && em.webhookUrl) {
+      try {
+        const resp = await fetch(em.webhookUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            to: entry.email,
+            toName: entry.name,
+            fromName: em.fromName || cfg.brand.title,
+            replyTo: em.replyTo || "",
+            subject: payload.subject,
+            text: payload.text,
+            html: payload.html,
+            entry,
+          }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return { sent: true, mode: "webhook", sentAt: Date.now() };
+      } catch (err) {
+        return { sent: false, mode: "webhook", error: err.message };
+      }
+    }
+
+    // No automated provider configured -> open pre-filled email composer if requested
+    if (triggerManualMailto) {
+      openMailtoForEntry(entry);
+      return { sent: true, mode: "mailto", sentAt: Date.now() };
+    }
+    return { sent: false, mode: "mailto_ready" };
+  }
+
+  function openEmailSettingsModal() {
+    if (!isAdminAuthorized()) {
+      openUnlockModal();
+      return;
+    }
+    const em = cfg.email || {};
+    openModal({
+      title: "✉ Entry Pass Email Delivery",
+      saveLabel: "Save email settings",
+      html: `
+        <p class="muted" style="margin-bottom:12px;">
+          Configure automatic Entry Pass email delivery when a driver submits registration. Because GitHub Pages is static hosting, choose <strong>EmailJS</strong> (free 200 emails/month, no server needed) or a <strong>Custom Webhook</strong> for automatic sending — otherwise drivers get a 1-click pre-filled email button.
+        </p>
+
+        <div class="field">
+          <label class="fieldLabel" for="emProvider">Email delivery method</label>
+          <select id="emProvider">
+            <option value="none" ${em.provider === "none" ? "selected" : ""}>Pre-filled Email Button (No setup)</option>
+            <option value="emailjs" ${em.provider === "emailjs" ? "selected" : ""}>EmailJS (Automatic · Free for GitHub Pages)</option>
+            <option value="webhook" ${em.provider === "webhook" ? "selected" : ""}>Custom Webhook URL (Automatic)</option>
+          </select>
+        </div>
+
+        <div class="grid2">
+          <div class="field">
+            <label class="fieldLabel" for="emFromName">Sender name</label>
+            <input id="emFromName" type="text" value="${escapeHtml(em.fromName || cfg.brand.title)}" placeholder="CRAZY CRAWLER" />
+          </div>
+          <div class="field">
+            <label class="fieldLabel" for="emReplyTo">Reply-to email (optional)</label>
+            <input id="emReplyTo" type="email" value="${escapeHtml(em.replyTo || "")}" placeholder="organiser@example.com" />
+          </div>
+        </div>
+
+        <div id="emailjsFields" class="cardBox" style="background:var(--input-bg); margin-bottom:12px;" ${em.provider === "emailjs" ? "" : "hidden"}>
+          <p class="eyebrow">EMAILJS CONFIGURATION</p>
+          <div class="field">
+            <label class="fieldLabel" for="emServiceId">Service ID</label>
+            <input id="emServiceId" type="text" value="${escapeHtml(em.emailjsServiceId || "")}" placeholder="service_xxxxxxx" />
+          </div>
+          <div class="field">
+            <label class="fieldLabel" for="emTemplateId">Template ID</label>
+            <input id="emTemplateId" type="text" value="${escapeHtml(em.emailjsTemplateId || "")}" placeholder="template_xxxxxxx" />
+          </div>
+          <div class="field" style="margin-bottom:6px;">
+            <label class="fieldLabel" for="emPublicKey">Public Key</label>
+            <input id="emPublicKey" type="text" value="${escapeHtml(em.emailjsPublicKey || "")}" placeholder="xxxxxxxxxxxxxxxxx" />
+          </div>
+          <p class="muted" style="font-size:12px; margin-top:6px;">
+            Template variables sent automatically: <code>{{to_email}}</code>, <code>{{to_name}}</code>, <code>{{subject}}</code>, <code>{{event_title}}</code>, <code>{{race_number}}</code>, <code>{{pass_code}}</code>, <code>{{status}}</code>, <code>{{payment_status}}</code>, <code>{{message}}</code>.
+          </p>
+        </div>
+
+        <div id="webhookFields" class="cardBox" style="background:var(--input-bg); margin-bottom:12px;" ${em.provider === "webhook" ? "" : "hidden"}>
+          <p class="eyebrow">CUSTOM WEBHOOK URL</p>
+          <div class="field" style="margin-bottom:6px;">
+            <label class="fieldLabel" for="emWebhookUrl">Webhook POST URL (Make / Zapier / Apps Script / Worker)</label>
+            <input id="emWebhookUrl" type="text" value="${escapeHtml(em.webhookUrl || "")}" placeholder="https://..." />
+          </div>
+          <p class="muted" style="font-size:12px; margin-top:6px;">
+            Receives JSON: <code>{ to, toName, fromName, replyTo, subject, text, html, entry }</code>.
+          </p>
+        </div>
+      `,
+      onMount: (body) => {
+        const prov = body.querySelector("#emProvider");
+        const ejsBox = body.querySelector("#emailjsFields");
+        const whBox = body.querySelector("#webhookFields");
+        const syncVis = () => {
+          ejsBox.hidden = prov.value !== "emailjs";
+          whBox.hidden = prov.value !== "webhook";
+        };
+        prov.addEventListener("change", syncVis);
+        syncVis();
+      },
+      onSave: async (body) => {
+        await saveSegmentConfig("email", {
+          provider: body.querySelector("#emProvider").value,
+          fromName: body.querySelector("#emFromName").value.trim() || cfg.brand.title,
+          replyTo: body.querySelector("#emReplyTo").value.trim(),
+          emailjsServiceId: body.querySelector("#emServiceId").value.trim(),
+          emailjsTemplateId: body.querySelector("#emTemplateId").value.trim(),
+          emailjsPublicKey: body.querySelector("#emPublicKey").value.trim(),
+          webhookUrl: body.querySelector("#emWebhookUrl").value.trim(),
+        });
+        closeModal();
+      },
+    });
+  }
+
+  /* ============================================
    * Local Excel (.xlsx) Workbook Build & Sync
    * ============================================ */
 
@@ -690,6 +932,7 @@
       stages: cfg.stages,
       rules: cfg.rules,
       access: cfg.access,
+      email: cfg.email,
     };
   }
 
@@ -749,6 +992,11 @@
     push("Access Control", "Passcode Protection", acc.passcodeHash ? "Enabled (SHA-256 hash stored)" : "Disabled");
     push("Access Control", "Hide Edit Button For Public", Boolean(acc.hideEditButton));
 
+    const em = cfg.email || {};
+    push("Email Delivery", "Provider", em.provider || "none");
+    push("Email Delivery", "Sender Name", em.fromName || cfg.brand.title);
+    push("Email Delivery", "Reply-To Email", em.replyTo || "");
+
     return rows;
   }
 
@@ -770,6 +1018,7 @@
         e.name || "",
         JSON.stringify(e.members || []),
         e.phone || "",
+        e.email || "",
         e.paymentMethod || "",
         e.paymentStatus || "",
         e.status || "Confirmed",
@@ -788,6 +1037,7 @@
       ["stages", JSON.stringify(segmentsPayload.stages), nowIso],
       ["rules", JSON.stringify(segmentsPayload.rules), nowIso],
       ["access", JSON.stringify(segmentsPayload.access), nowIso],
+      ["email", JSON.stringify(segmentsPayload.email), nowIso],
     ];
 
     const readableSegmentRows = buildReadableSegmentRows(nowIso);
@@ -822,6 +1072,11 @@
   }
 
   function downloadExcelWorkbook(customFileName) {
+    if (!state.editMode || !isAdminAuthorized()) {
+      openUnlockModal();
+      showAlert("Exporting the registration Excel file is only allowed in Edit Mode.");
+      return false;
+    }
     try {
       const bytes = buildCurrentWorkbookBytes();
       const blob = new Blob([bytes], {
@@ -849,6 +1104,11 @@
   }
 
   async function saveToExcelNow() {
+    if (!state.editMode || !isAdminAuthorized()) {
+      openUnlockModal();
+      showAlert("Exporting the registration Excel file is only allowed in Edit Mode.");
+      return false;
+    }
     if (state.excelFileHandle) {
       return writeToLinkedExcelFile({ silent: false });
     }
@@ -874,6 +1134,7 @@
           else if (key === "stages" && Array.isArray(val)) cfg.stages = val;
           else if (key === "rules") cfg.rules = { ...cfg.rules, ...val };
           else if (key === "access") cfg.access = { ...cfg.access, ...val };
+          else if (key === "email") cfg.email = { ...cfg.email, ...val };
           loadedConfigSegments++;
         } catch {
           // skip malformed JSON
@@ -901,6 +1162,7 @@
       const idxName = findCol(["name", "driver", "team"]);
       const idxMembers = findCol(["member"]);
       const idxPhone = findCol(["whatsapp", "phone", "tel"]);
+      const idxEmail = findCol(["email", "e-mail"]);
       const idxMethod = findCol(["payment method", "method"]);
       const idxPayStatus = findCol(["payment status"]);
       const idxStatus = headers.findIndex((h) => h === "status" || h === "approval");
@@ -943,6 +1205,7 @@
           name,
           members,
           phone: idxPhone >= 0 ? String(r[idxPhone] || "") : "",
+          email: idxEmail >= 0 ? String(r[idxEmail] || "").trim() : "",
           paymentMethod: idxMethod >= 0 && r[idxMethod] ? String(r[idxMethod]) : "Cash",
           paymentStatus: idxPayStatus >= 0 ? String(r[idxPayStatus] || "") : "",
           status,
@@ -1100,6 +1363,7 @@
     else if (segmentKey === "stages") cfg.stages = segmentData;
     else if (segmentKey === "rules") cfg.rules = { ...cfg.rules, ...segmentData };
     else if (segmentKey === "access") cfg.access = { ...cfg.access, ...segmentData };
+    else if (segmentKey === "email") cfg.email = { ...cfg.email, ...segmentData };
 
     const savedLocally = persistLocalOverrides();
     renderAllContent();
@@ -1521,6 +1785,12 @@
       el.phoneInput.focus();
       return false;
     }
+    const email = el.emailInput.value.trim();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      showAlert("Please enter a valid email address so your entry pass can be sent to you.");
+      el.emailInput.focus();
+      return false;
+    }
     showAlert("");
     return true;
   }
@@ -1533,7 +1803,8 @@
         )
       : [];
     const phone = el.phoneInput.value.trim();
-    return { name: primaryName, members, phone };
+    const email = el.emailInput.value.trim().toLowerCase();
+    return { name: primaryName, members, phone, email };
   }
 
   function populateRecap() {
@@ -1544,7 +1815,10 @@
         rows.push({ label: idx === 0 ? "Captain (driver 1)" : `Driver ${idx + 1}`, value: m });
       });
     }
-    rows.push({ label: "WhatsApp number", value: data.phone });
+    rows.push(
+      { label: "WhatsApp number", value: data.phone },
+      { label: "Email address", value: data.email }
+    );
 
     el.recapRows.innerHTML = rows
       .map((r) => `<div class="recapRow"><span>${escapeHtml(r.label)}</span><strong>${escapeHtml(r.value)}</strong></div>`)
@@ -1603,6 +1877,7 @@
       });
     }
     el.phoneInput.value = entry.phone || "";
+    el.emailInput.value = entry.email || "";
     el.paymentMethod.value = entry.paymentMethod || el.paymentMethod.options[0].value;
     el.acceptRules.checked = true;
 
@@ -1707,12 +1982,14 @@
       name: identity.name,
       members: identity.members,
       phone: identity.phone,
+      email: identity.email,
       paymentMethod: method,
       paymentStatus,
       receipt: method === "QR" ? state.selectedReceipt : null,
       receiptName: method === "QR" && state.selectedReceipt ? state.selectedReceipt.name : "",
       status,
       checkedIn: existing ? Boolean(existing.checkedIn) : false,
+      emailDelivery: existing ? existing.emailDelivery || null : null,
       createdAt: existing ? existing.createdAt : Date.now(),
       updatedAt: Date.now(),
     };
@@ -1723,9 +2000,32 @@
     renderTicketFromEntry(entryRecord);
 
     if (state.excelFileHandle) {
-      await writeToLinkedExcelFile({ silent: false });
+      await writeToLinkedExcelFile({ silent: true });
+    }
+
+    // Automatically email entry pass if an email provider (EmailJS / Webhook) is configured
+    const emCfg = cfg.email || {};
+    if (entryRecord.email && (emCfg.provider === "emailjs" || emCfg.provider === "webhook")) {
+      showAlert(`Emailing entry pass to ${entryRecord.email}…`, { busy: true });
+      const emailRes = await sendEntryPassEmail(entryRecord, { triggerManualMailto: false });
+      entryRecord.emailDelivery = emailRes;
+      saveStoredEntry(entryRecord);
+      renderTicketFromEntry(entryRecord);
+      if (emailRes.sent) {
+        showAlert(`Registration saved & entry pass emailed to ${entryRecord.email}!`, {
+          busy: true,
+          autoClearMs: 5000,
+        });
+      } else {
+        showAlert(`Registration saved, but auto-email failed (${emailRes.error || "check Email settings"}). Use '✉ Email pass' below.`);
+      }
+    } else if (state.excelFileHandle) {
+      showAlert(`Registration saved to ${state.excelFileName}! Tap '✉ Send Entry Pass' to email ${entryRecord.email}.`, {
+        busy: true,
+        autoClearMs: 5000,
+      });
     } else {
-      showAlert("Registration saved! Export or link a local Excel (.xlsx) file in Edit Mode to save records to disk.", {
+      showAlert(`Registration saved! Tap '✉ Send Entry Pass' to email ${entryRecord.email}.`, {
         busy: true,
         autoClearMs: 5000,
       });
@@ -1789,6 +2089,7 @@
     }
     rows.push(
       { label: "WhatsApp", value: entry.phone },
+      ...(entry.email ? [{ label: "Email", value: entry.email }] : []),
       {
         label: "Payment method",
         value:
@@ -1809,6 +2110,32 @@
       .map((r) => `<div class="recapRow"><span>${escapeHtml(r.label)}</span><strong>${escapeHtml(r.value)}</strong></div>`)
       .join("");
 
+    // Render Entry Pass email status banner
+    if (entry.email) {
+      el.ticketEmailBanner.hidden = false;
+      const d = entry.emailDelivery;
+      const hasAutoProvider = cfg.email && (cfg.email.provider === "emailjs" || cfg.email.provider === "webhook");
+      if (d && d.sent && (d.mode === "emailjs" || d.mode === "webhook")) {
+        el.ticketEmailBanner.className = "emailStatusBanner noPrint";
+        el.ticketEmailStatusText.textContent = `✓ Entry pass emailed to ${entry.email}`;
+        el.resendEmailBtn.textContent = "↻ Resend email";
+      } else if (d && d.error) {
+        el.ticketEmailBanner.className = "emailStatusBanner pending noPrint";
+        el.ticketEmailStatusText.textContent = `Auto-email failed for ${entry.email} — send manually`;
+        el.resendEmailBtn.textContent = "✉ Email pass";
+      } else if (hasAutoProvider) {
+        el.ticketEmailBanner.className = "emailStatusBanner pending noPrint";
+        el.ticketEmailStatusText.textContent = `Ready to email entry pass to ${entry.email}`;
+        el.resendEmailBtn.textContent = "✉ Email pass now";
+      } else {
+        el.ticketEmailBanner.className = "emailStatusBanner pending noPrint";
+        el.ticketEmailStatusText.textContent = `Email entry pass to ${entry.email}`;
+        el.resendEmailBtn.textContent = "✉ Send Entry Pass";
+      }
+    } else {
+      el.ticketEmailBanner.hidden = true;
+    }
+
     setView("ticket");
   }
 
@@ -1824,6 +2151,7 @@
     state.editMode = enabled;
     document.body.classList.toggle("edit-mode", enabled);
     el.editorBar.hidden = !enabled;
+    if (el.downloadRosterXlsxBtn) el.downloadRosterXlsxBtn.hidden = !enabled;
     el.editModeBtn.classList.toggle("active", enabled);
     el.editModeBtn.textContent = enabled ? "✓ Done" : "✎ Edit";
     renderEditButtonVisibility();
@@ -2271,7 +2599,7 @@
                       <span class="muted" style="font-size:12px;">${escapeHtml(e.code)}</span>
                     </div>
                     <div class="muted" style="font-size:13px;">
-                      WhatsApp: ${escapeHtml(e.phone || "-")} · ${escapeHtml(e.paymentMethod || "")} (${escapeHtml(e.paymentStatus || "")})
+                      WhatsApp: ${escapeHtml(e.phone || "-")} ${e.email ? `· Email: ${escapeHtml(e.email)}` : ""} · ${escapeHtml(e.paymentMethod || "")} (${escapeHtml(e.paymentStatus || "")})
                     </div>
                     ${receiptLink ? `<div class="driveLinks">${receiptLink}</div>` : ""}
                     <div class="adminEntryControls">
@@ -2292,10 +2620,11 @@
             ${topActionsHtml}
             <div class="cardBox" style="background:var(--input-bg); margin-bottom:14px;">
               <p class="eyebrow">ADD DRIVER MANUALLY</p>
-              <div class="grid2">
+              <div class="grid2" style="margin-bottom:8px;">
                 <input id="addDrvName" type="text" placeholder="DRIVER NAME" />
                 <input id="addDrvPhone" type="tel" placeholder="+60 12 345 6789" />
               </div>
+              <input id="addDrvEmail" type="email" placeholder="driver@example.com (optional)" />
               <button type="button" class="go" id="addManualDrvBtn" style="margin-top:10px; min-height:42px;">
                 + Add to Roster
               </button>
@@ -2327,8 +2656,10 @@
           body.querySelector("#addManualDrvBtn").addEventListener("click", async () => {
             const nameInp = body.querySelector("#addDrvName");
             const phoneInp = body.querySelector("#addDrvPhone");
+            const emailInp = body.querySelector("#addDrvEmail");
             const name = nameInp.value.trim().toUpperCase();
             const phone = phoneInp.value.trim() || "-";
+            const email = emailInp ? emailInp.value.trim().toLowerCase() : "";
             if (!name) return;
             const currentMap = getStoredEntries();
             saveStoredEntry({
@@ -2338,6 +2669,7 @@
               name,
               members: [],
               phone,
+              email,
               paymentMethod: "Cash",
               paymentStatus: "Added by organiser",
               status: "Approved",
@@ -2465,6 +2797,7 @@
     });
     el.doneEditingBtn.addEventListener("click", () => setEditMode(false));
     el.lockEditBtn.addEventListener("click", () => lockAndExitEditMode());
+    el.openEmailSettingsBtn.addEventListener("click", () => openEmailSettingsModal());
     el.openAccessModalBtn.addEventListener("click", () => openAccessSettingsModal());
     el.openExcelStorageBtn.addEventListener("click", openExcelStorageModal);
     el.saveExcelNowBtn.addEventListener("click", () => saveToExcelNow());
@@ -2662,6 +2995,36 @@
         }, 1800);
       } catch {
         showAlert(`Private pass code: ${code}`, { busy: true, autoClearMs: 3500 });
+      }
+    });
+
+    el.resendEmailBtn.addEventListener("click", async () => {
+      const entry = state.activeTicketEntry || getStoredEntries()[state.activeTicketCode];
+      if (!entry || !entry.email) return;
+      const emCfg = cfg.email || {};
+      if (emCfg.provider === "emailjs" || emCfg.provider === "webhook") {
+        showAlert(`Sending entry pass email to ${entry.email}…`, { busy: true });
+        el.resendEmailBtn.disabled = true;
+        try {
+          const res = await sendEntryPassEmail(entry, { triggerManualMailto: false });
+          entry.emailDelivery = res;
+          saveStoredEntry(entry);
+          renderTicketFromEntry(entry);
+          if (res.sent) {
+            showAlert(`Entry pass emailed to ${entry.email}!`, { busy: true, autoClearMs: 4000 });
+          } else {
+            showAlert(`Auto-email failed (${res.error || "check Email settings"}). Opening email app instead…`);
+            openMailtoForEntry(entry);
+          }
+        } finally {
+          el.resendEmailBtn.disabled = false;
+        }
+      } else {
+        openMailtoForEntry(entry);
+        showAlert(`Opened email draft for ${entry.email}. Configure ✉ Email in Edit Mode for automatic sending.`, {
+          busy: true,
+          autoClearMs: 4500,
+        });
       }
     });
 

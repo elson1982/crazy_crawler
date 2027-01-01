@@ -15,6 +15,18 @@ window.EVENT_CONFIG = {
     hideEditButton: false,
   },
 
+  // Entry Pass Email Delivery (configure inside Edit Mode -> "✉ Email" for automatic sending)
+  // Supports free EmailJS (works directly on GitHub Pages) or a custom Webhook URL.
+  email: {
+    provider: "none", // "none" | "emailjs" | "webhook"
+    fromName: "CRAZY CRAWLER",
+    replyTo: "",
+    emailjsServiceId: "",
+    emailjsTemplateId: "",
+    emailjsPublicKey: "",
+    webhookUrl: "",
+  },
+
   brand: {
     title: "CRAZY CRAWLER",
     subtitle: "RC CRAWLER · REGISTRATION",

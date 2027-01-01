@@ -7,7 +7,7 @@ A zero-server, static RC crawler event registration page built to run locally an
 - `index.html` — Main event registration page (Overview, 15-per-page Registered Driver list, Multi-step Registration Form, Entry Pass lookup & printable ticket, and inline Edit Mode)
 - `rules.html` — Standalone Event Rules & Scoring page (automatically reflects edits saved in `data/registrations.xlsx`)
 - `data/registrations.xlsx` — Multi-sheet Excel workbook containing:
-  - **`Registrations`** — Registered driver records (`Timestamp`, `Pass Code`, `Race #`, `Name`, `Team Members`, `WhatsApp`, `Payment Method`, `Payment Status`, `Status`, `Checked In`, `Receipt File Name`, `Updated At`)
+  - **`Registrations`** — Registered driver records (`Timestamp`, `Pass Code`, `Race #`, `Name`, `Team Members`, `WhatsApp`, `Email`, `Payment Method`, `Payment Status`, `Status`, `Checked In`, `Receipt File Name`, `Updated At`)
   - **`Segments`** — Human-readable table of all 5 editable page segments (`Brand`, `Banner`, `Event`, `Special Stages`, `Rules`)
   - **`Config`** — Structured JSON used by the site to load all editable segments accurately
 - `assets/` — Brand logo (`logo.jpeg`), Hero banner (`image.jpeg`), and Payment QR (`demo-qr.svg`)
@@ -22,6 +22,13 @@ A zero-server, static RC crawler event registration page built to run locally an
 - After 5 wrong attempts, access is temporarily locked for 60 seconds.
 - Inside Edit Mode, click **`🔒 Access`** to change your passcode or enable **Hide `✎ Edit` button from public visitors** (you can still unlock anytime with `?admin=1` in the URL or `Ctrl+Shift+E`).
 - Click **`🔒 Lock`** to immediately end your organiser session.
+- Exporting the registration Excel file (`.xlsx`) is restricted to unlocked **Edit Mode** only.
+
+## Entry Pass Email Delivery
+
+- Registration collects each driver's **Email address** alongside their WhatsApp number.
+- Inside Edit Mode, click **`✉ Email`** to configure **EmailJS** (free 200 emails/month, works straight from GitHub Pages with no backend) or a **Custom Webhook URL** so the formatted Entry Pass is automatically emailed as soon as a registration is saved.
+- Before configuring an automated email provider, the Entry Pass ticket displays a 1-click **`✉ Send Entry Pass`** button that opens a pre-filled email addressed to the driver's registered email with their full Entry Pass details.
 
 ## Saving to a Local Excel File (`.xlsx`)
 

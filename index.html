@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#0b1220" />
     <title>Event Registration — CRAZY CRAWLER</title>
     <link rel="icon" href="assets/logo.jpeg" />
-    <link rel="stylesheet" href="css/style.css?v=9" />
+    <link rel="stylesheet" href="css/style.css?v=11" />
   </head>
   <body class="racepage">
     <div id="race">
@@ -37,6 +37,7 @@
           <button type="button" class="btn mini" data-edit-segment="brand">✎ Brand &amp; Logo</button>
           <button type="button" class="btn mini" id="openExcelStorageBtn">📊 Excel Storage (.xlsx)</button>
           <button type="button" class="btn mini" id="saveExcelNowBtn" title="Save all segments and registrations to Excel (.xlsx)">↓ Save Excel (.xlsx)</button>
+          <button type="button" class="btn mini" id="openEmailSettingsBtn" title="Configure automatic Entry Pass email delivery">✉ Email</button>
           <button type="button" class="btn mini" id="openAccessModalBtn" title="Change Edit Mode passcode & visibility">🔒 Access</button>
           <button type="button" class="btn mini danger" id="resetDefaultsBtn">Reset defaults</button>
           <button type="button" class="btn mini" id="lockEditBtn" title="Lock session and exit Edit Mode">🔒 Lock</button>
@@ -102,7 +103,7 @@
             </div>
             <div class="rosterMetaRow">
               <span id="rosterSourcePill" class="syncPill">Excel workbook · data/registrations.xlsx</span>
-              <button type="button" class="btn mini noPrint" id="downloadRosterXlsxBtn" style="min-height: 28px; padding: 3px 9px; font-size: 12px;">
+              <button type="button" class="btn mini noPrint editOnlyBtn" id="downloadRosterXlsxBtn" hidden style="min-height: 28px; padding: 3px 9px; font-size: 12px;">
                 ↓ Export .xlsx
               </button>
             </div>
@@ -226,8 +227,21 @@
               />
             </div>
 
+            <div class="field">
+              <label class="fieldLabel" for="emailInput">Email address (entry pass will be emailed here)</label>
+              <input
+                id="emailInput"
+                name="email"
+                type="email"
+                placeholder="driver@example.com"
+                required
+                maxlength="120"
+                autocomplete="email"
+              />
+            </div>
+
             <p class="muted" style="margin-bottom: 16px;">
-              Names may appear in results and the lucky draw. Only the organiser sees your phone number and receipt.
+              Names may appear in results and the lucky draw. Only the organiser sees your phone number, email address, and receipt.
             </p>
 
             <button type="button" class="go" id="nextStep">Continue to review →</button>
@@ -340,6 +354,11 @@
             <button type="button" class="btn compact noPrint" id="copyCodeBtn">Copy private code</button>
           </div>
 
+          <div id="ticketEmailBanner" class="emailStatusBanner noPrint" hidden>
+            <span id="ticketEmailStatusText"></span>
+            <button type="button" class="btn mini" id="resendEmailBtn">✉ Email pass</button>
+          </div>
+
           <div class="recapRows ticketMeta" id="ticketMetaRows"></div>
 
           <div class="btnStack noPrint" style="margin-top: 16px;">
@@ -375,8 +394,8 @@
       </div>
     </div>
 
-    <script src="js/excel-store.js?v=9"></script>
-    <script src="js/config.js?v=9"></script>
-    <script src="js/app.js?v=9"></script>
+    <script src="js/excel-store.js?v=11"></script>
+    <script src="js/config.js?v=11"></script>
+    <script src="js/app.js?v=11"></script>
   </body>
 </html>

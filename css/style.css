@@ -272,6 +272,16 @@ body.edit-mode .segEditBtn {
   display: inline-flex;
 }
 
+.btn.editOnlyBtn,
+.editOnlyBtn {
+  display: none;
+}
+
+body.edit-mode .btn.editOnlyBtn,
+body.edit-mode .editOnlyBtn {
+  display: inline-flex;
+}
+
 body.edit-mode .editableCard {
   border-color: rgba(255, 134, 80, 0.55) !important;
   box-shadow: 0 0 0 1px rgba(255, 134, 80, 0.16);
@@ -1247,6 +1257,7 @@ label.fieldLabel {
 
 input[type="text"],
 input[type="tel"],
+input[type="email"],
 input[type="password"],
 select,
 textarea {
@@ -1430,6 +1441,28 @@ img.payment {
   font-weight: 800;
   letter-spacing: 0.08em;
   color: var(--slash);
+}
+
+.emailStatusBanner {
+  background: var(--live-bg);
+  color: var(--live-ink);
+  border: 1px solid rgba(105, 224, 174, 0.25);
+  border-radius: 12px;
+  padding: 10px 13px;
+  margin: 12px 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.emailStatusBanner.pending {
+  background: var(--hold-bg);
+  color: var(--hold-ink);
+  border-color: rgba(255, 191, 134, 0.25);
 }
 
 .ticketMeta {
