@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#141416" />
     <title>Event Registration — CRAZY CRAWLER</title>
     <link rel="icon" href="assets/logo.jpeg" />
-    <link rel="stylesheet" href="css/style.css?v=17" />
+    <link rel="stylesheet" href="css/style.css?v=18" />
   </head>
   <body class="racepage">
     <div id="race">
@@ -47,8 +47,16 @@
       </div>
 
       <main id="content">
+        <!-- LIVE BOOT LOADER (shown briefly on first-ever visit before cloud snapshot is cached) -->
+        <section id="liveBootLoader" aria-live="polite">
+          <p class="eyebrow" style="margin-bottom: 6px;">CRAZY CRAWLER</p>
+          <h2 style="margin-bottom: 6px;">Loading live event details…</h2>
+          <p class="muted" style="margin: 0;">Fetching the latest event info and registered drivers.</p>
+          <div class="bootBar" aria-hidden="true"></div>
+        </section>
+
         <!-- VIEW 1: EVENT OVERVIEW -->
-        <div id="viewOverview">
+        <div id="viewOverview" hidden>
           <!-- SEGMENT: HERO BANNER -->
           <div class="segmentWrap">
             <button type="button" class="segEditBtn floating" data-edit-segment="banner">✎ Edit banner</button>
@@ -395,8 +403,8 @@
       </div>
     </div>
 
-    <script src="js/excel-store.js?v=17"></script>
-    <script src="js/config.js?v=17"></script>
-    <script src="js/app.js?v=17"></script>
+    <script src="js/excel-store.js?v=18"></script>
+    <script src="js/config.js?v=18"></script>
+    <script src="js/app.js?v=18"></script>
   </body>
 </html>

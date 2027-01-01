@@ -19,6 +19,7 @@
     sessionAuth: "ccw-admin-session-hash",
     lockout: "ccw-admin-lockout",
     cloudApiUrl: "ccw-cloud-api-url",
+    cloudCache: "ccw-cloud-cache",
   };
 
   const REG_HEADERS = [
@@ -125,6 +126,7 @@
     lockEditBtn: $("lockEditBtn"),
     doneEditingBtn: $("doneEditingBtn"),
 
+    liveBootLoader: $("liveBootLoader"),
     viewOverview: $("viewOverview"),
     heroBanner: $("heroBanner"),
     statusTag: $("statusTag"),
@@ -987,9 +989,50 @@
     if (remoteCfg.email) cfg.email = { ...cfg.email, ...remoteCfg.email };
   }
 
+  function readCloudCache() {
+    const snap = readJson(GLOBAL_KEYS.cloudCache, null);
+    if (!snap || typeof snap !== "object") return null;
+    if (snap.apiUrl && snap.apiUrl !== getCloudApiUrl()) return null;
+    return snap;
+  }
+
+  function writeCloudCache() {
+    writeJson(GLOBAL_KEYS.cloudCache, {
+      apiUrl: getCloudApiUrl(),
+      config: getAllEditableSegmentsPayload(),
+      roster: Array.isArray(state.cloudRoster) ? state.cloudRoster : [],
+      activeHolds: state.cloudActiveHolds || 0,
+      sheetUrl: state.cloudSheetUrl || "",
+      cachedAt: Date.now(),
+    });
+  }
+
+  function applyCloudCacheOnBoot() {
+    if (!getCloudApiUrl()) return false;
+    const snap = readCloudCache();
+    if (!snap || !snap.config) return false;
+    applyConfigObjectToCfg(snap.config);
+    state.cloudConnected = true;
+    state.excelSource = "cloud_live";
+    state.cloudRoster = Array.isArray(snap.roster) ? snap.roster : [];
+    state.cloudActiveHolds = Number(snap.activeHolds) || 0;
+    if (snap.sheetUrl) state.cloudSheetUrl = snap.sheetUrl;
+    return true;
+  }
+
+  function setBootLoading(loading) {
+    if (el.liveBootLoader) el.liveBootLoader.hidden = !loading;
+    if (loading) {
+      el.viewOverview.hidden = true;
+    } else if (state.view === "overview") {
+      el.viewOverview.hidden = false;
+    }
+  }
+
   async function syncFromCloud({ silent = true } = {}) {
     const url = getCloudApiUrl();
     if (!url) {
+      setBootLoading(false);
       state.cloudConnected = false;
       state.cloudRoster = null;
       state.cloudActiveHolds = 0;
@@ -1009,6 +1052,8 @@
       state.cloudActiveHolds = Number(data.activeHolds) || 0;
       if (data.sheetUrl) state.cloudSheetUrl = data.sheetUrl;
       state.lastSavedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      writeCloudCache();
+      setBootLoading(false);
       renderAllContent();
       if (!silent) {
         showAlert(`Live Sync connected (${state.cloudRoster.length} registered).`, {
@@ -1018,8 +1063,9 @@
       }
       return { connected: true, count: state.cloudRoster.length };
     } catch (err) {
+      setBootLoading(false);
       state.cloudConnected = false;
-      renderSyncBadges();
+      renderAllContent();
       if (!silent) showAlert(`Live Sync failed: ${err.message}`);
       return { connected: false, error: err.message };
     }
@@ -1632,6 +1678,7 @@
         if (res.config) {
           applyConfigObjectToCfg(res.config);
           localStorage.removeItem(GLOBAL_KEYS.overrides);
+          writeCloudCache();
           renderAllContent();
         }
         state.lastSavedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -2299,6 +2346,7 @@
           state.cloudRoster = res.roster;
           state.cloudConnected = true;
           state.excelSource = "cloud_live";
+          writeCloudCache();
         }
         const savedEntry = res.entry;
         saveStoredEntry(savedEntry);
@@ -3545,8 +3593,14 @@
     });
   }
 
-  // Initialize
-  renderAllContent();
+  // Initialize — hydrate instant cloud cache if present; otherwise show clean loader on first visit
+  const hasBootCache = applyCloudCacheOnBoot();
+  if (getCloudApiUrl() && !hasBootCache) {
+    setBootLoading(true);
+  } else {
+    setBootLoading(false);
+    renderAllContent();
+  }
   bindEvents();
   syncFromCloud({ silent: true }).then(() => {
     // Support ?admin=1 URL shortcut to prompt for Organiser Access even if Edit button is hidden
