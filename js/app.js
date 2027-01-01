@@ -1,0 +1,2334 @@
+(function () {
+  "use strict";
+
+  const baseCfg = window.EVENT_CONFIG;
+  if (!baseCfg) {
+    console.error("EVENT_CONFIG is missing.");
+    return;
+  }
+
+  const MAX_RECEIPT_BYTES = 3 * 1024 * 1024; // 3 MB
+  const MAX_ASSET_BYTES = 4 * 1024 * 1024; // 4 MB
+  const ROSTER_PAGE_SIZE = 15;
+
+  const GLOBAL_KEYS = {
+    overrides: "ccw-config-overrides",
+  };
+
+  const REG_HEADERS = [
+    "Timestamp",
+    "Pass Code",
+    "Race #",
+    "Name",
+    "Team Members",
+    "WhatsApp",
+    "Payment Method",
+    "Payment Status",
+    "Status",
+    "Checked In",
+    "Receipt File Name",
+    "Updated At",
+  ];
+
+  function readJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function writeJson(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (err) {
+      console.warn("Storage write failed:", err);
+      return false;
+    }
+  }
+
+  function clone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+
+  // Active merged config (defaults + Excel workbook Config + local overrides)
+  let cfg = clone(baseCfg);
+
+  function loadLocalOverridesIntoCfg() {
+    const ov = readJson(GLOBAL_KEYS.overrides, null);
+    cfg = clone(baseCfg);
+    if (!ov) return;
+    if (ov.brand) cfg.brand = { ...cfg.brand, ...ov.brand };
+    if (ov.event) cfg.event = { ...cfg.event, ...ov.event };
+    if (ov.banner) cfg.event = { ...cfg.event, ...ov.banner };
+    if (Array.isArray(ov.stages)) cfg.stages = ov.stages;
+    if (ov.rules) cfg.rules = { ...cfg.rules, ...ov.rules };
+  }
+
+  loadLocalOverridesIntoCfg();
+
+  function storageKeys() {
+    const eventId = cfg.event.id || "EVENT";
+    return {
+      entries: `bsara-entries:${eventId}`,
+      savedCode: `bsara-pass-${eventId}`,
+      hold: `bsara-hold:${eventId}`,
+    };
+  }
+
+  // DOM References
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    brandHomeLink: $("brandHomeLink"),
+    brandBadge: $("brandBadge"),
+    brandTitle: $("brandTitle"),
+    brandSubtitle: $("brandSubtitle"),
+    editModeBtn: $("editModeBtn"),
+    headerActionBtn: $("headerActionBtn"),
+
+    editorBar: $("editorBar"),
+    excelSyncPill: $("excelSyncPill"),
+    openExcelStorageBtn: $("openExcelStorageBtn"),
+    saveExcelNowBtn: $("saveExcelNowBtn"),
+    resetDefaultsBtn: $("resetDefaultsBtn"),
+    doneEditingBtn: $("doneEditingBtn"),
+
+    viewOverview: $("viewOverview"),
+    heroBanner: $("heroBanner"),
+    statusTag: $("statusTag"),
+    eventTitle: $("eventTitle"),
+    eventPlace: $("eventPlace"),
+    statFormat: $("statFormat"),
+    statFee: $("statFee"),
+    availText: $("availText"),
+    takenText: $("takenText"),
+    capacityBar: $("capacityBar"),
+    deadlineText: $("deadlineText"),
+    topRegisterBtn: $("topRegisterBtn"),
+    openSavedBtn: $("openSavedBtn"),
+    bottomRegisterBtn: $("bottomRegisterBtn"),
+
+    rosterSection: $("rosterSection"),
+    rosterHeading: $("rosterHeading"),
+    rosterSourcePill: $("rosterSourcePill"),
+    downloadRosterXlsxBtn: $("downloadRosterXlsxBtn"),
+    refreshRosterBtn: $("refreshRosterBtn"),
+    rosterList: $("rosterList"),
+    rosterPagination: $("rosterPagination"),
+    rosterPageMeta: $("rosterPageMeta"),
+    rosterPrevBtn: $("rosterPrevBtn"),
+    rosterPageNumbers: $("rosterPageNumbers"),
+    rosterNextBtn: $("rosterNextBtn"),
+
+    eventPdfWrap: $("eventPdfWrap"),
+    eventPdfLink: $("eventPdfLink"),
+    stagesBody: $("stagesBody"),
+    rulesLiveBanner: $("rulesLiveBanner"),
+    scoringFormatName: $("scoringFormatName"),
+    scoringFormatDesc: $("scoringFormatDesc"),
+    penaltiesBody: $("penaltiesBody"),
+    penaltyFootnote: $("penaltyFootnote"),
+    scoringWorksList: $("scoringWorksList"),
+    importantRulesList: $("importantRulesList"),
+
+    entryForm: $("entryForm"),
+    formEyebrow: $("formEyebrow"),
+    formHeading: $("formHeading"),
+    tabStep1: $("tabStep1"),
+    tabStep2: $("tabStep2"),
+    holdBanner: $("holdBanner"),
+    holdLabel: $("holdLabel"),
+    holdClock: $("holdClock"),
+    identity: $("identity"),
+    identityFields: $("identityFields"),
+    phoneInput: $("phoneInput"),
+    nextStep: $("nextStep"),
+    review: $("review"),
+    recapRows: $("recapRows"),
+    editDetails: $("editDetails"),
+    paymentCard: $("paymentCard"),
+    paymentFeeNote: $("paymentFeeNote"),
+    paymentMethod: $("paymentMethod"),
+    paymentInstructions: $("paymentInstructions"),
+    proofSection: $("proofSection"),
+    paymentQrLink: $("paymentQrLink"),
+    paymentQrImg: $("paymentQrImg"),
+    receiptFile: $("receiptFile"),
+    filePreview: $("filePreview"),
+    filePreviewName: $("filePreviewName"),
+    clearFileBtn: $("clearFileBtn"),
+    dueSummary: $("dueSummary"),
+    acceptRules: $("acceptRules"),
+    submitRegBtn: $("submitRegBtn"),
+
+    passLookup: $("passLookup"),
+    lookupForm: $("lookupForm"),
+    passCodeInput: $("passCodeInput"),
+
+    passTicket: $("passTicket"),
+    ticketEventTitle: $("ticketEventTitle"),
+    ticketStatusTag: $("ticketStatusTag"),
+    ticketPrimaryName: $("ticketPrimaryName"),
+    ticketSubMeta: $("ticketSubMeta"),
+    ticketPassCode: $("ticketPassCode"),
+    copyCodeBtn: $("copyCodeBtn"),
+    ticketMetaRows: $("ticketMetaRows"),
+    editRegBtn: $("editRegBtn"),
+    confirmAttendanceBtn: $("confirmAttendanceBtn"),
+    refreshStatusBtn: $("refreshStatusBtn"),
+    printPassBtn: $("printPassBtn"),
+    ticketBackEventBtn: $("ticketBackEventBtn"),
+
+    alertBar: $("alertBar"),
+
+    // Modal
+    editorModal: $("editorModal"),
+    modalTitle: $("modalTitle"),
+    modalBody: $("modalBody"),
+    modalFooter: $("modalFooter"),
+    closeModalBtn: $("closeModalBtn"),
+    cancelModalBtn: $("cancelModalBtn"),
+    saveModalBtn: $("saveModalBtn"),
+  };
+
+  // App State
+  const state = {
+    view: "overview",
+    step: 1,
+    rosterPage: 1,
+    editMode: false,
+    holdTimerId: null,
+    holdExpired: false,
+    editingCode: null,
+    activeTicketCode: null,
+    activeTicketEntry: null,
+    selectedReceipt: null,
+
+    // Local Excel File System Access handle & source info
+    excelFileHandle: null,
+    excelFileName: cfg.excelFileName || "registrations.xlsx",
+    excelSource: "browser", // "linked_file" | "repo_xlsx" | "imported_xlsx" | "browser"
+    lastSavedAt: "",
+    activeModalSave: null,
+  };
+
+  // Helpers
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function isTeam() {
+    return Number(cfg.event.teamSize) > 1;
+  }
+
+  function unitLabel() {
+    return isTeam() ? "team" : "driver";
+  }
+
+  function unitCap() {
+    return isTeam() ? "Team" : "Driver";
+  }
+
+  function formatMoney(amount) {
+    return `${cfg.event.currency || "RM"}${Number(amount || 0).toFixed(2)}`;
+  }
+
+  function formatFeeShort() {
+    if (cfg.event.paymentMode === "Free" || Number(cfg.event.feeAmount) <= 0) return "Free";
+    return `${formatMoney(cfg.event.feeAmount)} / ${unitLabel()}`;
+  }
+
+  function formatFeePer() {
+    if (cfg.event.paymentMode === "Free" || Number(cfg.event.feeAmount) <= 0) return "Free entry";
+    return `${formatMoney(cfg.event.feeAmount)} per ${unitLabel()}`;
+  }
+
+  function formatDuration(ms) {
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const hrs = String(Math.floor(totalSec / 3600)).padStart(2, "0");
+    const mins = String(Math.floor((totalSec % 3600) / 60)).padStart(2, "0");
+    const secs = String(totalSec % 60).padStart(2, "0");
+    return `${hrs}:${mins}:${secs}`;
+  }
+
+  function generatePassCode() {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const chunk = (len) =>
+      Array.from({ length: len }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
+    return `CCW-${chunk(4)}-${chunk(4)}`;
+  }
+
+  function getStoredEntries() {
+    return readJson(storageKeys().entries, {});
+  }
+
+  function replaceAllStoredEntries(entriesMap) {
+    writeJson(storageKeys().entries, entriesMap);
+  }
+
+  function saveStoredEntry(entry) {
+    const keys = storageKeys();
+    const entries = getStoredEntries();
+    entries[entry.code] = entry;
+    writeJson(keys.entries, entries);
+    localStorage.setItem(keys.savedCode, entry.code);
+  }
+
+  function deleteLocalEntry(code) {
+    const keys = storageKeys();
+    const entries = getStoredEntries();
+    delete entries[code];
+    writeJson(keys.entries, entries);
+  }
+
+  function getSavedPassCode() {
+    return localStorage.getItem(storageKeys().savedCode) || "";
+  }
+
+  function getActiveLocalHold() {
+    const hold = readJson(storageKeys().hold, null);
+    if (!hold || !hold.expiresAt) return null;
+    if (Date.now() >= hold.expiresAt) return null;
+    return hold;
+  }
+
+  function clearHold() {
+    localStorage.removeItem(storageKeys().hold);
+    if (state.holdTimerId) {
+      clearInterval(state.holdTimerId);
+      state.holdTimerId = null;
+    }
+  }
+
+  function showAlert(message, { busy = false, autoClearMs = 0 } = {}) {
+    el.alertBar.textContent = message || "";
+    if (busy) {
+      el.alertBar.setAttribute("aria-busy", "true");
+    } else {
+      el.alertBar.removeAttribute("aria-busy");
+    }
+    if (autoClearMs > 0 && message) {
+      window.setTimeout(() => {
+        if (el.alertBar.textContent === message) {
+          el.alertBar.textContent = "";
+          el.alertBar.removeAttribute("aria-busy");
+        }
+      }, autoClearMs);
+    }
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+      reader.onerror = () => reject(new Error("Could not read file."));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  /* ============================================
+   * Local Excel (.xlsx) Workbook Build & Sync
+   * ============================================ */
+
+  function getAllEditableSegmentsPayload() {
+    return {
+      brand: cfg.brand,
+      banner: {
+        bannerUrl: cfg.event.bannerUrl,
+        bannerAlt: cfg.event.bannerAlt,
+      },
+      event: cfg.event,
+      stages: cfg.stages,
+      rules: cfg.rules,
+    };
+  }
+
+  function persistLocalOverrides() {
+    return writeJson(GLOBAL_KEYS.overrides, getAllEditableSegmentsPayload());
+  }
+
+  function buildReadableSegmentRows(nowIso) {
+    const rows = [["Segment", "Field", "Value", "Updated At"]];
+    const push = (s, f, v) => rows.push([s, f, v == null ? "" : String(v), nowIso]);
+
+    push("Brand", "Title", cfg.brand.title);
+    push("Brand", "Subtitle", cfg.brand.subtitle);
+    push("Brand", "Logo URL", cfg.brand.badgeUrl);
+
+    push("Banner", "Banner URL", cfg.event.bannerUrl);
+    push("Banner", "Banner Alt", cfg.event.bannerAlt);
+
+    const ev = cfg.event;
+    push("Event", "Event ID", ev.id);
+    push("Event", "Status", ev.status);
+    push("Event", "Title", ev.title);
+    push("Event", "Date", ev.dateText);
+    push("Event", "Venue", ev.venue);
+    push("Event", "Registration Deadline", ev.deadlineText);
+    push("Event", "Team Size", ev.teamSize);
+    push("Event", "Max Slots", ev.maxSlots);
+    push("Event", "Hold Minutes", ev.holdMinutes);
+    push("Event", "Currency", ev.currency);
+    push("Event", "Entry Fee", ev.feeAmount);
+    push("Event", "Payment Mode", ev.paymentMode);
+    push("Event", "Payment Recipient", ev.paymentRecipient);
+    push("Event", "Payment QR URL", ev.paymentQrUrl);
+    push("Event", "Show Roster", ev.showRoster);
+    push("Event", "Event Rules PDF URL", ev.eventPdfUrl);
+
+    (cfg.stages || []).forEach((s) => {
+      push("Special Stages", s.code, `${s.gates} gates · ${s.timeLimitMin} min`);
+    });
+
+    const r = cfg.rules || {};
+    push("Rules", "Live Banner", r.liveBanner);
+    push("Rules", "Scoring Format", r.scoringFormatName);
+    push("Rules", "Scoring Description", r.scoringFormatDesc);
+    (r.penalties || []).forEach((p) => {
+      push("Rules · Penalty", p.type, p.value);
+    });
+    push("Rules", "Penalty Footnote", r.penaltyFootnote);
+    (r.howScoringWorks || []).forEach((item, idx) => {
+      push("Rules · Scoring", `Rule ${idx + 1}`, item);
+    });
+    (r.importantRules || []).forEach((item, idx) => {
+      push("Rules · Important", `Rule ${idx + 1}`, item);
+    });
+
+    return rows;
+  }
+
+  function buildCurrentWorkbookBytes() {
+    if (!window.ExcelStore) {
+      throw new Error("ExcelStore engine failed to load.");
+    }
+    const nowIso = new Date().toISOString();
+    const entries = Object.values(getStoredEntries()).sort(
+      (a, b) => (a.raceNumber || 0) - (b.raceNumber || 0)
+    );
+
+    const regRows = [REG_HEADERS];
+    entries.forEach((e) => {
+      regRows.push([
+        e.createdAt ? new Date(e.createdAt).toISOString() : nowIso,
+        e.code || "",
+        Number(e.raceNumber) || 0,
+        e.name || "",
+        JSON.stringify(e.members || []),
+        e.phone || "",
+        e.paymentMethod || "",
+        e.paymentStatus || "",
+        e.status || "Confirmed",
+        Boolean(e.checkedIn),
+        (e.receipt && e.receipt.name) || e.receiptName || "",
+        e.updatedAt ? new Date(e.updatedAt).toISOString() : nowIso,
+      ]);
+    });
+
+    const segmentsPayload = getAllEditableSegmentsPayload();
+    const configRows = [
+      ["Segment", "Value JSON", "Updated At"],
+      ["brand", JSON.stringify(segmentsPayload.brand), nowIso],
+      ["banner", JSON.stringify(segmentsPayload.banner), nowIso],
+      ["event", JSON.stringify(segmentsPayload.event), nowIso],
+      ["stages", JSON.stringify(segmentsPayload.stages), nowIso],
+      ["rules", JSON.stringify(segmentsPayload.rules), nowIso],
+    ];
+
+    const readableSegmentRows = buildReadableSegmentRows(nowIso);
+
+    return window.ExcelStore.buildWorkbook([
+      { name: "Registrations", rows: regRows },
+      { name: "Segments", rows: readableSegmentRows },
+      { name: "Config", rows: configRows },
+    ]);
+  }
+
+  async function writeToLinkedExcelFile({ silent = false } = {}) {
+    if (!state.excelFileHandle) return false;
+    try {
+      const bytes = buildCurrentWorkbookBytes();
+      const writable = await state.excelFileHandle.createWritable();
+      await writable.write(bytes);
+      await writable.close();
+      state.lastSavedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      renderSyncBadges();
+      if (!silent) {
+        showAlert(`Saved to ${state.excelFileName} on local drive!`, {
+          busy: true,
+          autoClearMs: 3000,
+        });
+      }
+      return true;
+    } catch (err) {
+      showAlert(`Could not auto-save to ${state.excelFileName}: ${err.message}`);
+      return false;
+    }
+  }
+
+  function downloadExcelWorkbook(customFileName) {
+    try {
+      const bytes = buildCurrentWorkbookBytes();
+      const blob = new Blob([bytes], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = customFileName || state.excelFileName || "registrations.xlsx";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      state.lastSavedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      renderSyncBadges();
+      showAlert(`Downloaded ${a.download} (3 sheets: Registrations, Segments, Config).`, {
+        busy: true,
+        autoClearMs: 3500,
+      });
+      return true;
+    } catch (err) {
+      showAlert(`Excel export failed: ${err.message}`);
+      return false;
+    }
+  }
+
+  async function saveToExcelNow() {
+    if (state.excelFileHandle) {
+      return writeToLinkedExcelFile({ silent: false });
+    }
+    return downloadExcelWorkbook();
+  }
+
+  async function applyWorkbookBuffer(arrayBuffer, { source = "imported_xlsx", fileName = "", preserveLocalIfEmpty = false } = {}) {
+    const sheets = await window.ExcelStore.readWorkbook(arrayBuffer);
+
+    // 1. Parse Config sheet (all 5 editable segments)
+    const configRows = sheets.Config || [];
+    let loadedConfigSegments = 0;
+    if (configRows.length >= 2) {
+      for (let i = 1; i < configRows.length; i++) {
+        const key = String(configRows[i][0] || "").trim();
+        const raw = configRows[i][1];
+        if (!key || !raw) continue;
+        try {
+          const val = JSON.parse(raw);
+          if (key === "brand") cfg.brand = { ...cfg.brand, ...val };
+          else if (key === "event") cfg.event = { ...cfg.event, ...val };
+          else if (key === "banner") cfg.event = { ...cfg.event, ...val };
+          else if (key === "stages" && Array.isArray(val)) cfg.stages = val;
+          else if (key === "rules") cfg.rules = { ...cfg.rules, ...val };
+          loadedConfigSegments++;
+        } catch {
+          // skip malformed JSON
+        }
+      }
+      if (loadedConfigSegments > 0 && source !== "repo_xlsx") {
+        persistLocalOverrides();
+      }
+    }
+
+    // 2. Parse Registrations sheet (fallback to first sheet if renamed)
+    const regSheetName = sheets.Registrations
+      ? "Registrations"
+      : Object.keys(sheets).find((n) => n !== "Config" && n !== "Segments") || "Registrations";
+    const regRows = sheets[regSheetName] || [];
+    const parsedEntries = {};
+
+    if (regRows.length >= 2) {
+      const headers = regRows[0].map((h) => String(h || "").trim().toLowerCase());
+      const findCol = (preds) => headers.findIndex((h) => preds.some((p) => h.includes(p)));
+
+      const idxTs = findCol(["timestamp", "created"]);
+      const idxCode = findCol(["pass code", "code"]);
+      const idxNum = findCol(["race", "num", "#"]);
+      const idxName = findCol(["name", "driver", "team"]);
+      const idxMembers = findCol(["member"]);
+      const idxPhone = findCol(["whatsapp", "phone", "tel"]);
+      const idxMethod = findCol(["payment method", "method"]);
+      const idxPayStatus = findCol(["payment status"]);
+      const idxStatus = headers.findIndex((h) => h === "status" || h === "approval");
+      const idxChecked = findCol(["checked in", "checkin"]);
+      const idxReceipt = findCol(["receipt"]);
+      const idxUpdated = findCol(["updated"]);
+
+      for (let i = 1; i < regRows.length; i++) {
+        const r = regRows[i];
+        const name = idxName >= 0 ? String(r[idxName] || "").trim().toUpperCase() : "";
+        if (!name) continue;
+
+        const code =
+          idxCode >= 0 && String(r[idxCode] || "").trim()
+            ? String(r[idxCode]).trim().toUpperCase()
+            : generatePassCode();
+        const rawNum = idxNum >= 0 ? String(r[idxNum] || "").replace(/[^\d]/g, "") : "";
+        const raceNumber = rawNum ? Number(rawNum) : (Number(cfg.event.nextStartNumber) || 101) + i - 1;
+
+        let members = [];
+        if (idxMembers >= 0 && r[idxMembers]) {
+          try {
+            members = JSON.parse(String(r[idxMembers]));
+          } catch {
+            members = String(r[idxMembers])
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+          }
+        }
+
+        const status = idxStatus >= 0 && r[idxStatus] ? String(r[idxStatus]).trim() : "Confirmed";
+        const checkedRaw = idxChecked >= 0 ? r[idxChecked] : false;
+        const checkedIn = checkedRaw === true || String(checkedRaw).toUpperCase() === "TRUE";
+
+        parsedEntries[code] = {
+          code,
+          eventId: cfg.event.id,
+          raceNumber,
+          name,
+          members,
+          phone: idxPhone >= 0 ? String(r[idxPhone] || "") : "",
+          paymentMethod: idxMethod >= 0 && r[idxMethod] ? String(r[idxMethod]) : "Cash",
+          paymentStatus: idxPayStatus >= 0 ? String(r[idxPayStatus] || "") : "",
+          status,
+          checkedIn,
+          receiptName: idxReceipt >= 0 ? String(r[idxReceipt] || "") : "",
+          createdAt: idxTs >= 0 && r[idxTs] ? Date.parse(String(r[idxTs])) || Date.now() : Date.now(),
+          updatedAt: idxUpdated >= 0 && r[idxUpdated] ? Date.parse(String(r[idxUpdated])) || Date.now() : Date.now(),
+        };
+      }
+    }
+
+    const parsedCount = Object.keys(parsedEntries).length;
+    if (!preserveLocalIfEmpty || parsedCount > 0) {
+      replaceAllStoredEntries(parsedEntries);
+    }
+
+    state.excelSource = source;
+    if (fileName) state.excelFileName = fileName;
+    renderAllContent();
+    return { count: parsedCount, configSegments: loadedConfigSegments };
+  }
+
+  async function loadFromRepoExcel({ silent = true } = {}) {
+    if (!cfg.excelDataUrl || !window.ExcelStore) return { loaded: false };
+    try {
+      const resp = await fetch(`${cfg.excelDataUrl}?t=${Date.now()}`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const buf = await resp.arrayBuffer();
+      const hasLocalOverrides = Boolean(readJson(GLOBAL_KEYS.overrides, null));
+      const hasLocalEntries = Object.keys(getStoredEntries()).length > 0;
+
+      const result = await applyWorkbookBuffer(buf, {
+        source: "repo_xlsx",
+        fileName: cfg.excelFileName || "registrations.xlsx",
+        preserveLocalIfEmpty: hasLocalEntries,
+      });
+
+      // Keep local unsaved segment edits on top during local editing sessions
+      if (hasLocalOverrides) {
+        loadLocalOverridesIntoCfg();
+        renderAllContent();
+      }
+
+      if (!silent) {
+        showAlert(`Loaded ${cfg.excelDataUrl} (${result.count} registered).`, {
+          busy: true,
+          autoClearMs: 3000,
+        });
+      }
+      return { loaded: true, ...result };
+    } catch (err) {
+      renderSyncBadges();
+      if (!silent) {
+        showAlert(`Could not load ${cfg.excelDataUrl}: ${err.message}`);
+      }
+      return { loaded: false };
+    }
+  }
+
+  async function linkNewOrSaveLocalExcelFile() {
+    if (typeof window.showSaveFilePicker !== "function") {
+      downloadExcelWorkbook();
+      return false;
+    }
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: state.excelFileName || "registrations.xlsx",
+        types: [
+          {
+            description: "Excel Workbook (.xlsx)",
+            accept: {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
+            },
+          },
+        ],
+      });
+      state.excelFileHandle = handle;
+      state.excelFileName = handle.name || "registrations.xlsx";
+      state.excelSource = "linked_file";
+      await writeToLinkedExcelFile({ silent: false });
+      renderSyncBadges();
+      return true;
+    } catch (err) {
+      if (err && err.name === "AbortError") return false;
+      showAlert(`Could not link Excel file: ${err.message}`);
+      return false;
+    }
+  }
+
+  async function openExistingLocalExcelFile() {
+    if (typeof window.showOpenFilePicker === "function") {
+      try {
+        const [handle] = await window.showOpenFilePicker({
+          multiple: false,
+          types: [
+            {
+              description: "Excel Workbook (.xlsx)",
+              accept: {
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
+              },
+            },
+          ],
+        });
+        const file = await handle.getFile();
+        const buf = await file.arrayBuffer();
+        state.excelFileHandle = handle;
+        const result = await applyWorkbookBuffer(buf, {
+          source: "linked_file",
+          fileName: handle.name || file.name,
+        });
+        showAlert(
+          `Opened & linked ${state.excelFileName} (${result.count} drivers). All edits now auto-save to this Excel file!`,
+          { busy: true, autoClearMs: 4200 }
+        );
+        return true;
+      } catch (err) {
+        if (err && err.name === "AbortError") return false;
+        showAlert(`Could not open Excel file: ${err.message}`);
+        return false;
+      }
+    }
+
+    // Fallback for browsers without File System Access API
+    return new Promise((resolve) => {
+      const inp = document.createElement("input");
+      inp.type = "file";
+      inp.accept = ".xlsx";
+      inp.onchange = async () => {
+        const file = inp.files && inp.files[0];
+        if (!file) return resolve(false);
+        try {
+          const buf = await file.arrayBuffer();
+          const result = await applyWorkbookBuffer(buf, {
+            source: "imported_xlsx",
+            fileName: file.name,
+          });
+          showAlert(`Imported ${file.name} (${result.count} drivers).`, {
+            busy: true,
+            autoClearMs: 3600,
+          });
+          resolve(true);
+        } catch (err) {
+          showAlert(`Excel import failed: ${err.message}`);
+          resolve(false);
+        }
+      };
+      inp.click();
+    });
+  }
+
+  async function saveSegmentConfig(segmentKey, segmentData) {
+    if (segmentKey === "brand") cfg.brand = { ...cfg.brand, ...segmentData };
+    else if (segmentKey === "banner") cfg.event = { ...cfg.event, ...segmentData };
+    else if (segmentKey === "event") cfg.event = { ...cfg.event, ...segmentData };
+    else if (segmentKey === "stages") cfg.stages = segmentData;
+    else if (segmentKey === "rules") cfg.rules = { ...cfg.rules, ...segmentData };
+
+    const savedLocally = persistLocalOverrides();
+    renderAllContent();
+
+    if (state.excelFileHandle) {
+      await writeToLinkedExcelFile({ silent: false });
+      return true;
+    }
+
+    if (!savedLocally) {
+      showAlert("Updated for this session — click 'Save Excel (.xlsx)' to save your workbook locally.");
+    } else {
+      showAlert("Segment updated! Click '↓ Save Excel (.xlsx)' or link a local .xlsx file to save to disk.", {
+        busy: true,
+        autoClearMs: 3600,
+      });
+    }
+    return true;
+  }
+
+  /* ============================================
+   * Roster & Capacity Calculations
+   * ============================================ */
+
+  function getCombinedRoster() {
+    const base = (cfg.initialRoster || []).map((item) => ({
+      number: item.number,
+      name: item.name,
+      pending: false,
+      isInitial: true,
+    }));
+    const localEntries = Object.values(getStoredEntries())
+      .filter((e) => !/^(cancelled|rejected)$/i.test(e.status || ""))
+      .sort((a, b) => (a.raceNumber || 0) - (b.raceNumber || 0));
+
+    localEntries.forEach((entry) => {
+      base.push({
+        number: entry.raceNumber,
+        name: entry.name,
+        pending: /awaiting|pending/i.test(entry.status || ""),
+        code: entry.code,
+      });
+    });
+    return base;
+  }
+
+  function getCapacityStats() {
+    const roster = getCombinedRoster();
+    const hold = getActiveLocalHold();
+    const heldExtra = hold && hold.mode === "new" ? 1 : 0;
+    const maxSlots = Math.max(1, Number(cfg.event.maxSlots) || 60);
+    const taken = roster.length + heldExtra;
+    const available = Math.max(0, maxSlots - taken);
+    return { total: maxSlots, taken, available, roster };
+  }
+
+  /* ============================================
+   * Rendering
+   * ============================================ */
+
+  function renderSyncBadges() {
+    const savedNote = state.lastSavedAt ? ` · Saved ${state.lastSavedAt}` : "";
+    if (state.excelFileHandle) {
+      el.excelSyncPill.textContent = `Auto-save: ${state.excelFileName}${savedNote}`;
+      el.excelSyncPill.className = "syncPill connected";
+      el.rosterSourcePill.textContent = `Excel linked · ${state.excelFileName}`;
+      el.rosterSourcePill.className = "syncPill connected";
+    } else if (state.excelSource === "repo_xlsx") {
+      el.excelSyncPill.textContent = `Loaded ${cfg.excelDataUrl} · Link .xlsx to auto-save`;
+      el.excelSyncPill.className = "syncPill connected";
+      el.rosterSourcePill.textContent = `Excel workbook · ${cfg.excelDataUrl}`;
+      el.rosterSourcePill.className = "syncPill connected";
+    } else if (state.excelSource === "imported_xlsx") {
+      el.excelSyncPill.textContent = `Imported ${state.excelFileName}${savedNote}`;
+      el.excelSyncPill.className = "syncPill connected";
+      el.rosterSourcePill.textContent = `Excel workbook · ${state.excelFileName}`;
+      el.rosterSourcePill.className = "syncPill connected";
+    } else {
+      el.excelSyncPill.textContent = `Excel ready · Link .xlsx to auto-save`;
+      el.excelSyncPill.className = "syncPill";
+      el.rosterSourcePill.textContent = `Local Excel storage (${state.excelFileName})`;
+      el.rosterSourcePill.className = "syncPill";
+    }
+  }
+
+  function renderStaticBrandingAndRules() {
+    const ev = cfg.event;
+    document.title = `${ev.title} — ${cfg.brand.title}`;
+    el.brandTitle.textContent = cfg.brand.title;
+    el.brandSubtitle.textContent = cfg.brand.subtitle;
+    el.brandBadge.src = cfg.brand.badgeUrl;
+
+    el.heroBanner.src = ev.bannerUrl;
+    el.heroBanner.alt = ev.bannerAlt || "Event banner";
+    el.eventTitle.textContent = ev.title;
+    el.eventPlace.textContent = `${ev.dateText} · ${ev.venue}`;
+    el.statFormat.textContent = isTeam() ? `Team of ${ev.teamSize}` : "Solo driver";
+    el.statFee.textContent = formatFeeShort();
+    el.deadlineText.textContent = `Registration deadline · ${ev.deadlineText}`;
+
+    const ctaLabel = `Register ${unitLabel()} →`;
+    el.topRegisterBtn.textContent = ctaLabel;
+    el.bottomRegisterBtn.textContent = ctaLabel;
+
+    el.formEyebrow.textContent = ev.title;
+    el.formHeading.textContent = `${unitCap()} registration`;
+    el.paymentFeeNote.textContent = formatFeePer();
+    el.paymentQrImg.src = ev.paymentQrUrl;
+    el.paymentQrLink.href = ev.paymentQrUrl;
+
+    if (ev.eventPdfUrl) {
+      el.eventPdfWrap.hidden = false;
+      el.eventPdfLink.href = ev.eventPdfUrl;
+    } else {
+      el.eventPdfWrap.hidden = true;
+    }
+
+    el.stagesBody.innerHTML = (cfg.stages || [])
+      .map(
+        (s) =>
+          `<tr><td>${escapeHtml(s.code)}</td><td>${escapeHtml(s.gates)} gates</td><td>${escapeHtml(s.timeLimitMin)} min</td></tr>`
+      )
+      .join("");
+
+    el.rulesLiveBanner.textContent = cfg.rules.liveBanner;
+    el.scoringFormatName.textContent = cfg.rules.scoringFormatName;
+    el.scoringFormatDesc.textContent = cfg.rules.scoringFormatDesc;
+    el.penaltyFootnote.textContent = cfg.rules.penaltyFootnote;
+
+    el.penaltiesBody.innerHTML = (cfg.rules.penalties || [])
+      .map(
+        (p) =>
+          `<tr><td>${escapeHtml(p.type)}</td><td class="penaltyVal">${escapeHtml(p.value)}</td></tr>`
+      )
+      .join("");
+
+    el.scoringWorksList.innerHTML = (cfg.rules.howScoringWorks || [])
+      .map((line) => `<li>${escapeHtml(line)}</li>`)
+      .join("");
+
+    el.importantRulesList.innerHTML = (cfg.rules.importantRules || [])
+      .map((line) => `<li>${escapeHtml(line)}</li>`)
+      .join("");
+
+    buildIdentityFields();
+    buildPaymentMethodOptions();
+  }
+
+  function renderOverviewDynamic() {
+    const { total, taken, available, roster } = getCapacityStats();
+    const isClosed = cfg.event.status !== "open";
+    const isFull = available <= 0;
+
+    if (isClosed) {
+      el.statusTag.textContent = "Registration closed";
+      el.statusTag.className = "tag";
+    } else if (isFull) {
+      el.statusTag.textContent = "Fully booked";
+      el.statusTag.className = "tag";
+    } else {
+      el.statusTag.textContent = "Registration open";
+      el.statusTag.className = "tag live";
+    }
+
+    el.availText.textContent = `${available} of ${total} available`;
+    el.takenText.textContent = `${taken} taken or held`;
+    el.capacityBar.max = total;
+    el.capacityBar.value = Math.min(taken, total);
+
+    const disableReg = isClosed || isFull;
+    el.topRegisterBtn.disabled = disableReg;
+    el.bottomRegisterBtn.disabled = disableReg;
+
+    const savedCode = getSavedPassCode();
+    const entries = getStoredEntries();
+    el.openSavedBtn.hidden = !(savedCode && entries[savedCode]);
+
+    el.rosterSection.hidden = !cfg.event.showRoster;
+    el.rosterHeading.textContent = `Registered ${unitCap()} (${roster.length})`;
+    if (!roster.length) {
+      el.rosterList.innerHTML = `<li class="rosterEmpty">No registered ${unitLabel()}s in the Excel workbook yet.</li>`;
+      el.rosterPagination.hidden = true;
+    } else {
+      const totalPages = Math.max(1, Math.ceil(roster.length / ROSTER_PAGE_SIZE));
+      if (state.rosterPage > totalPages) state.rosterPage = totalPages;
+      if (state.rosterPage < 1) state.rosterPage = 1;
+
+      const startIdx = (state.rosterPage - 1) * ROSTER_PAGE_SIZE;
+      const endIdx = Math.min(roster.length, startIdx + ROSTER_PAGE_SIZE);
+      const pageItems = roster.slice(startIdx, endIdx);
+
+      el.rosterList.innerHTML = pageItems
+        .map((r) => {
+          const badge = r.pending ? `<span class="pendingBadge">Review</span>` : "";
+          return `<li><span class="raceNum">#${escapeHtml(r.number)}</span><span class="driverName">${escapeHtml(r.name)}</span>${badge}</li>`;
+        })
+        .join("");
+
+      if (totalPages > 1) {
+        el.rosterPagination.hidden = false;
+        el.rosterPageMeta.textContent = `Showing ${startIdx + 1}–${endIdx} of ${roster.length}`;
+        el.rosterPrevBtn.disabled = state.rosterPage <= 1;
+        el.rosterNextBtn.disabled = state.rosterPage >= totalPages;
+
+        const pages = [];
+        for (let p = 1; p <= totalPages; p++) {
+          if (
+            p === 1 ||
+            p === totalPages ||
+            (p >= state.rosterPage - 1 && p <= state.rosterPage + 1)
+          ) {
+            pages.push(p);
+          } else if (pages[pages.length - 1] !== "…") {
+            pages.push("…");
+          }
+        }
+        el.rosterPageNumbers.innerHTML = pages
+          .map((p) => {
+            if (p === "…") return `<span class="pageEllipsis">…</span>`;
+            const activeCls = p === state.rosterPage ? " active" : "";
+            return `<button type="button" class="pageNumBtn${activeCls}" data-roster-page="${p}" aria-current="${p === state.rosterPage ? "page" : "false"}">${p}</button>`;
+          })
+          .join("");
+      } else {
+        el.rosterPagination.hidden = true;
+      }
+    }
+  }
+
+  function renderAllContent() {
+    renderStaticBrandingAndRules();
+    renderSyncBadges();
+    renderOverviewDynamic();
+  }
+
+  function buildIdentityFields() {
+    let html = "";
+    if (isTeam()) {
+      html += `
+        <div class="field">
+          <label class="fieldLabel" for="primaryNameInput">Team name · max 80 characters</label>
+          <input id="primaryNameInput" name="name" type="text" required maxlength="80" autocomplete="organization" autocapitalize="characters" placeholder="e.g. BORNEO TRAILERS" />
+        </div>`;
+      for (let i = 1; i <= Number(cfg.event.teamSize); i++) {
+        const label = i === 1 ? "Captain (driver 1)" : `Driver ${i}`;
+        html += `
+          <div class="field">
+            <label class="fieldLabel" for="memberInput_${i}">${label}</label>
+            <input id="memberInput_${i}" name="member" type="text" required maxlength="80" autocomplete="name" autocapitalize="characters" placeholder="FULL NAME" />
+          </div>`;
+      }
+    } else {
+      html += `
+        <div class="field">
+          <label class="fieldLabel" for="primaryNameInput">Driver name · max 80 characters</label>
+          <input id="primaryNameInput" name="name" type="text" required maxlength="80" autocomplete="name" autocapitalize="characters" placeholder="e.g. AHMAD FAZLI" />
+        </div>`;
+    }
+    el.identityFields.innerHTML = html;
+
+    el.identityFields.querySelectorAll('input[type="text"]').forEach((input) => {
+      input.addEventListener("input", () => {
+        const start = input.selectionStart;
+        const end = input.selectionEnd;
+        const cleaned = input.value.replace(/[<>]/g, "").toUpperCase();
+        if (cleaned !== input.value) {
+          input.value = cleaned;
+          try {
+            input.setSelectionRange(start, end);
+          } catch {
+            // ignore
+          }
+        }
+      });
+    });
+  }
+
+  function buildPaymentMethodOptions() {
+    const mode = cfg.event.paymentMode;
+    const options = [];
+    if (mode === "Free" || Number(cfg.event.feeAmount) <= 0) {
+      options.push({ value: "Free", label: "Free entry" });
+    } else if (mode === "QR") {
+      options.push({ value: "QR", label: "QR transfer" });
+    } else if (mode === "Cash") {
+      options.push({ value: "Cash", label: "Cash at event" });
+    } else {
+      options.push({ value: "QR", label: "QR transfer" });
+      options.push({ value: "Cash", label: "Cash at event" });
+    }
+
+    el.paymentMethod.innerHTML = options
+      .map((o) => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`)
+      .join("");
+    updatePaymentUI();
+  }
+
+  /* ============================================
+   * View Switching & Registration Flow
+   * ============================================ */
+
+  function setView(nextView) {
+    state.view = nextView;
+    el.viewOverview.hidden = nextView !== "overview";
+    el.entryForm.hidden = nextView !== "register";
+    el.passLookup.hidden = nextView !== "lookup";
+    el.passTicket.hidden = nextView !== "ticket";
+
+    el.headerActionBtn.textContent = nextView === "overview" ? "Entry pass" : "Event";
+    showAlert("");
+
+    if (nextView === "overview") {
+      renderOverviewDynamic();
+    } else if (nextView === "lookup") {
+      const saved = getSavedPassCode();
+      if (saved && !el.passCodeInput.value) {
+        el.passCodeInput.value = saved;
+      }
+    }
+
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function confirmLeaveFormIfNeeded() {
+    if (state.view === "register") {
+      const ok = window.confirm("Leave registration? Unsent details will be lost.");
+      if (!ok) return false;
+      clearHold();
+      state.editingCode = null;
+      renderOverviewDynamic();
+    }
+    return true;
+  }
+
+  function startHoldCountdown(mode, editCode = null) {
+    const durationMs = (Number(cfg.event.holdMinutes) || 30) * 60 * 1000;
+    const expiresAt = Date.now() + durationMs;
+    writeJson(storageKeys().hold, { expiresAt, mode, editCode });
+    state.holdExpired = false;
+
+    el.holdLabel.textContent = mode === "edit" ? "Correction time" : "Place held";
+    el.holdBanner.classList.remove("expired");
+    el.nextStep.disabled = false;
+    el.submitRegBtn.disabled = false;
+
+    const tick = () => {
+      const remaining = expiresAt - Date.now();
+      if (remaining <= 0) {
+        state.holdExpired = true;
+        el.holdClock.textContent = "00:00:00 left";
+        el.holdBanner.classList.add("expired");
+        el.nextStep.disabled = true;
+        el.submitRegBtn.disabled = true;
+        showAlert("Reservation expired. Return to Event to check availability.");
+        clearInterval(state.holdTimerId);
+        state.holdTimerId = null;
+        return;
+      }
+      el.holdClock.textContent = `${formatDuration(remaining)} left`;
+    };
+
+    if (state.holdTimerId) clearInterval(state.holdTimerId);
+    tick();
+    state.holdTimerId = window.setInterval(tick, 1000);
+  }
+
+  function setStep(stepNum) {
+    state.step = stepNum;
+    const isStep1 = stepNum === 1;
+    el.identity.hidden = !isStep1;
+    el.review.hidden = isStep1;
+
+    el.tabStep1.classList.toggle("active", isStep1);
+    el.tabStep1.setAttribute("aria-selected", String(isStep1));
+    el.tabStep2.classList.toggle("active", !isStep1);
+    el.tabStep2.setAttribute("aria-selected", String(!isStep1));
+    showAlert("");
+
+    if (!isStep1) {
+      populateRecap();
+      updatePaymentUI();
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function validateStep1() {
+    if (state.holdExpired) {
+      showAlert("Reservation expired. Return to Event to check availability.");
+      return false;
+    }
+    const nameInput = $("primaryNameInput");
+    const primaryName = nameInput.value.trim();
+    if (!primaryName) {
+      showAlert(`Please enter your ${unitLabel()} name.`);
+      nameInput.focus();
+      return false;
+    }
+    if (/[<>]/.test(primaryName)) {
+      showAlert("Names cannot contain < or > characters.");
+      nameInput.focus();
+      return false;
+    }
+    if (isTeam()) {
+      const memberInputs = Array.from(el.identityFields.querySelectorAll('input[name="member"]'));
+      for (let i = 0; i < memberInputs.length; i++) {
+        if (!memberInputs[i].value.trim()) {
+          const label = i === 0 ? "Captain (driver 1)" : `Driver ${i + 1}`;
+          showAlert(`Please enter a name for ${label}.`);
+          memberInputs[i].focus();
+          return false;
+        }
+      }
+    }
+    const phone = el.phoneInput.value.trim();
+    const digitsOnly = phone.replace(/\D/g, "");
+    if (!phone || !/^\+?[\d -]+$/.test(phone) || digitsOnly.length < 8 || digitsOnly.length > 15) {
+      showAlert("Please enter a valid WhatsApp number (8 to 15 digits, e.g. +60 12 345 6789).");
+      el.phoneInput.focus();
+      return false;
+    }
+    showAlert("");
+    return true;
+  }
+
+  function collectFormIdentity() {
+    const primaryName = $("primaryNameInput").value.trim().toUpperCase();
+    const members = isTeam()
+      ? Array.from(el.identityFields.querySelectorAll('input[name="member"]')).map((i) =>
+          i.value.trim().toUpperCase()
+        )
+      : [];
+    const phone = el.phoneInput.value.trim();
+    return { name: primaryName, members, phone };
+  }
+
+  function populateRecap() {
+    const data = collectFormIdentity();
+    const rows = [{ label: isTeam() ? "Team name" : "Driver name", value: data.name }];
+    if (isTeam()) {
+      data.members.forEach((m, idx) => {
+        rows.push({ label: idx === 0 ? "Captain (driver 1)" : `Driver ${idx + 1}`, value: m });
+      });
+    }
+    rows.push({ label: "WhatsApp number", value: data.phone });
+
+    el.recapRows.innerHTML = rows
+      .map((r) => `<div class="recapRow"><span>${escapeHtml(r.label)}</span><strong>${escapeHtml(r.value)}</strong></div>`)
+      .join("");
+  }
+
+  function updatePaymentUI() {
+    const method = el.paymentMethod.value;
+    const feePer = formatFeePer();
+    const feeVal = formatMoney(cfg.event.feeAmount);
+
+    if (method === "QR") {
+      el.proofSection.hidden = false;
+      el.receiptFile.disabled = false;
+      el.paymentInstructions.textContent =
+        `QR · Scan the QR or save it to Photos and select it in your banking app. Check the recipient (${cfg.event.paymentRecipient}) and pay ${feePer}. Use your ${unitLabel()} name as the reference. Attach your receipt below. Your entry is confirmed after the organiser verifies payment.`;
+      el.dueSummary.textContent = "Attach proof of payment for organiser review.";
+    } else if (method === "Cash") {
+      el.proofSection.hidden = true;
+      el.receiptFile.disabled = true;
+      el.paymentInstructions.textContent =
+        `Cash · Pay ${feePer} in cash at check-in. Show your entry pass to the organiser.`;
+      el.dueSummary.textContent = `${feeVal} due at check-in`;
+    } else {
+      el.proofSection.hidden = true;
+      el.receiptFile.disabled = true;
+      el.paymentInstructions.textContent =
+        "Free entry · No payment is required. Submit your registration to receive your entry pass.";
+      el.dueSummary.textContent = `${cfg.event.currency || "RM"}0.00 due`;
+    }
+  }
+
+  function resetFormForNewRegistration() {
+    el.entryForm.reset();
+    state.editingCode = null;
+    state.selectedReceipt = null;
+    el.filePreview.hidden = true;
+    el.filePreviewName.textContent = "";
+    el.submitRegBtn.textContent = "Submit registration";
+    updatePaymentUI();
+    startHoldCountdown("new");
+    setStep(1);
+    setView("register");
+  }
+
+  function startEditRegistration(entry) {
+    el.entryForm.reset();
+    state.editingCode = entry.code;
+    state.selectedReceipt = entry.receipt || (entry.receiptName ? { name: entry.receiptName, existing: true } : null);
+
+    $("primaryNameInput").value = entry.name || "";
+    if (isTeam() && Array.isArray(entry.members)) {
+      const inputs = el.identityFields.querySelectorAll('input[name="member"]');
+      inputs.forEach((inp, idx) => {
+        inp.value = entry.members[idx] || "";
+      });
+    }
+    el.phoneInput.value = entry.phone || "";
+    el.paymentMethod.value = entry.paymentMethod || el.paymentMethod.options[0].value;
+    el.acceptRules.checked = true;
+
+    if (state.selectedReceipt && state.selectedReceipt.name) {
+      el.filePreview.hidden = false;
+      el.filePreviewName.textContent = `Attached: ${state.selectedReceipt.name}`;
+    } else {
+      el.filePreview.hidden = true;
+      el.filePreviewName.textContent = "";
+    }
+
+    el.submitRegBtn.textContent = "Save changes";
+    updatePaymentUI();
+    startHoldCountdown("edit", entry.code);
+    setStep(1);
+    setView("register");
+  }
+
+  async function handleReceiptChange() {
+    const file = el.receiptFile.files && el.receiptFile.files[0];
+    if (!file) return;
+
+    const validTypes = ["image/jpeg", "image/png", "application/pdf"];
+    if (!validTypes.includes(file.type)) {
+      showAlert("Unsupported file format. Please attach a JPG, PNG, or PDF receipt.");
+      el.receiptFile.value = "";
+      return;
+    }
+    if (file.size > MAX_RECEIPT_BYTES) {
+      showAlert("Receipt file is larger than 3 MB. Please compress or resize it and try again.");
+      el.receiptFile.value = "";
+      return;
+    }
+
+    showAlert("Reading receipt…", { busy: true });
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      state.selectedReceipt = {
+        name: file.name,
+        size: file.size,
+        type: file.type,
+        dataUrl,
+      };
+      const kb = Math.max(1, Math.round(file.size / 1024));
+      el.filePreviewName.textContent = `${file.name} (${kb} KB)`;
+      el.filePreview.hidden = false;
+      showAlert("");
+    } catch (err) {
+      showAlert(err.message);
+    }
+  }
+
+  function computeNextRaceNumber(entriesMap) {
+    const baseStart = Number(cfg.event.nextStartNumber) || 101;
+    const maxInit = (cfg.initialRoster || []).reduce((m, r) => Math.max(m, Number(r.number) || 0), baseStart - 1);
+    const maxLocal = Object.values(entriesMap).reduce((m, r) => Math.max(m, Number(r.raceNumber) || 0), maxInit);
+    return Math.max(baseStart, maxLocal + 1);
+  }
+
+  async function handleFormSubmit(e) {
+    e.preventDefault();
+    if (!validateStep1()) {
+      setStep(1);
+      return;
+    }
+
+    const method = el.paymentMethod.value;
+    if (method === "QR" && !state.selectedReceipt) {
+      showAlert("Please attach your payment receipt (JPG, PNG, or PDF up to 3 MB).");
+      el.receiptFile.focus();
+      return;
+    }
+    if (!el.acceptRules.checked) {
+      showAlert("Please agree to the event rules before submitting.");
+      el.acceptRules.focus();
+      return;
+    }
+
+    const identity = collectFormIdentity();
+    const paymentStatus =
+      method === "QR"
+        ? "Receipt submitted · Pending review"
+        : method === "Cash"
+        ? `${formatMoney(cfg.event.feeAmount)} due at check-in`
+        : "Free entry";
+
+    const entries = getStoredEntries();
+    const existing = state.editingCode ? entries[state.editingCode] : null;
+    const nextRaceNumber = existing ? existing.raceNumber : computeNextRaceNumber(entries);
+
+    const status =
+      method === "QR"
+        ? "Awaiting review"
+        : existing && existing.checkedIn
+        ? "Checked in"
+        : "Confirmed";
+
+    const entryRecord = {
+      code: existing ? existing.code : generatePassCode(),
+      eventId: cfg.event.id,
+      raceNumber: nextRaceNumber,
+      name: identity.name,
+      members: identity.members,
+      phone: identity.phone,
+      paymentMethod: method,
+      paymentStatus,
+      receipt: method === "QR" ? state.selectedReceipt : null,
+      receiptName: method === "QR" && state.selectedReceipt ? state.selectedReceipt.name : "",
+      status,
+      checkedIn: existing ? Boolean(existing.checkedIn) : false,
+      createdAt: existing ? existing.createdAt : Date.now(),
+      updatedAt: Date.now(),
+    };
+
+    saveStoredEntry(entryRecord);
+    clearHold();
+    state.editingCode = null;
+    renderTicketFromEntry(entryRecord);
+
+    if (state.excelFileHandle) {
+      await writeToLinkedExcelFile({ silent: false });
+    } else {
+      showAlert("Registration saved! Export or link a local Excel (.xlsx) file in Edit Mode to save records to disk.", {
+        busy: true,
+        autoClearMs: 5000,
+      });
+    }
+  }
+
+  /* ============================================
+   * Entry Pass Lookup & Ticket View
+   * ============================================ */
+
+  function lookupAndOpenTicket(code) {
+    const cleanCode = String(code || "").trim().toUpperCase();
+    if (!cleanCode) {
+      showAlert("Please enter your private pass code.");
+      return;
+    }
+    const entries = getStoredEntries();
+    const entry = entries[cleanCode];
+    if (!entry) {
+      showAlert("Pass code not found in the loaded Excel records. Please check the code and try again.");
+      return;
+    }
+    renderTicketFromEntry(entry);
+  }
+
+  function renderTicketFromEntry(entry) {
+    state.activeTicketCode = entry.code;
+    state.activeTicketEntry = entry;
+    localStorage.setItem(storageKeys().savedCode, entry.code);
+
+    el.ticketEventTitle.textContent = cfg.event.title;
+    el.ticketPrimaryName.textContent = entry.name;
+    el.ticketSubMeta.textContent = `${cfg.event.dateText} · ${cfg.event.venue}`;
+    el.ticketPassCode.textContent = entry.code;
+
+    if (entry.checkedIn || /checked in/i.test(entry.status || "")) {
+      el.ticketStatusTag.textContent = `Checked in · #${entry.raceNumber}`;
+      el.ticketStatusTag.className = "tag live";
+      el.confirmAttendanceBtn.textContent = "Attendance confirmed ✓";
+      el.confirmAttendanceBtn.disabled = true;
+    } else if (/confirmed|approved/i.test(entry.status || "")) {
+      el.ticketStatusTag.textContent = `Approved · #${entry.raceNumber}`;
+      el.ticketStatusTag.className = "tag live";
+      el.confirmAttendanceBtn.textContent = "Confirm attendance";
+      el.confirmAttendanceBtn.disabled = false;
+    } else {
+      el.ticketStatusTag.textContent = entry.status || "Awaiting review";
+      el.ticketStatusTag.className = "tag";
+      el.confirmAttendanceBtn.textContent = "Confirm attendance";
+      el.confirmAttendanceBtn.disabled = false;
+    }
+
+    const rows = [
+      { label: "Race number", value: `#${entry.raceNumber}` },
+      { label: isTeam() ? "Team name" : "Driver name", value: entry.name },
+    ];
+    if (isTeam() && Array.isArray(entry.members)) {
+      entry.members.forEach((m, idx) => {
+        rows.push({ label: idx === 0 ? "Captain (driver 1)" : `Driver ${idx + 1}`, value: m });
+      });
+    }
+    rows.push(
+      { label: "WhatsApp", value: entry.phone },
+      {
+        label: "Payment method",
+        value:
+          entry.paymentMethod === "QR"
+            ? "QR transfer"
+            : entry.paymentMethod === "Cash"
+            ? "Cash at event"
+            : "Free entry",
+      },
+      { label: "Payment status", value: entry.paymentStatus }
+    );
+    const rName = (entry.receipt && entry.receipt.name) || entry.receiptName;
+    if (rName) {
+      rows.push({ label: "Attached receipt", value: rName });
+    }
+
+    el.ticketMetaRows.innerHTML = rows
+      .map((r) => `<div class="recapRow"><span>${escapeHtml(r.label)}</span><strong>${escapeHtml(r.value)}</strong></div>`)
+      .join("");
+
+    setView("ticket");
+  }
+
+  /* ============================================
+   * Per-Segment Edit Mode & Editor Modals
+   * ============================================ */
+
+  function setEditMode(enabled) {
+    state.editMode = enabled;
+    document.body.classList.toggle("edit-mode", enabled);
+    el.editorBar.hidden = !enabled;
+    el.editModeBtn.classList.toggle("active", enabled);
+    el.editModeBtn.textContent = enabled ? "✓ Done" : "✎ Edit";
+    if (enabled && state.view !== "overview") {
+      if (!confirmLeaveFormIfNeeded()) {
+        setEditMode(false);
+        return;
+      }
+      setView("overview");
+    }
+  }
+
+  function openModal({ title, html, saveLabel = "Save changes", hideFooterSave = false, onMount, onSave }) {
+    el.modalTitle.textContent = title;
+    el.modalBody.innerHTML = html;
+    el.saveModalBtn.textContent = saveLabel;
+    el.saveModalBtn.hidden = hideFooterSave;
+    el.cancelModalBtn.textContent = hideFooterSave ? "Close" : "Cancel";
+    state.activeModalSave = onSave || null;
+    el.editorModal.hidden = false;
+    document.body.style.overflow = "hidden";
+    if (typeof onMount === "function") onMount(el.modalBody);
+  }
+
+  function closeModal() {
+    el.editorModal.hidden = true;
+    el.modalBody.innerHTML = "";
+    state.activeModalSave = null;
+    document.body.style.overflow = "";
+  }
+
+  function bindImageUploadControl(container, { fileInputId, urlInputId, previewImgId }) {
+    const fileInput = container.querySelector(`#${fileInputId}`);
+    const urlInput = container.querySelector(`#${urlInputId}`);
+    const previewImg = container.querySelector(`#${previewImgId}`);
+
+    urlInput.addEventListener("input", () => {
+      if (urlInput.value.trim()) previewImg.src = urlInput.value.trim();
+    });
+
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      if (file.size > MAX_ASSET_BYTES) {
+        showAlert("Image is larger than 4 MB. Please pick a smaller image.");
+        fileInput.value = "";
+        return;
+      }
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        urlInput.value = dataUrl;
+        previewImg.src = dataUrl;
+      } catch (err) {
+        showAlert(err.message);
+      }
+    });
+  }
+
+  function openBrandEditor() {
+    openModal({
+      title: "Edit Brand & Logo",
+      html: `
+        <div class="field">
+          <label class="fieldLabel" for="edBrandTitle">Brand title</label>
+          <input id="edBrandTitle" type="text" value="${escapeHtml(cfg.brand.title)}" maxlength="40" />
+        </div>
+        <div class="field">
+          <label class="fieldLabel" for="edBrandSub">Subtitle</label>
+          <input id="edBrandSub" type="text" value="${escapeHtml(cfg.brand.subtitle)}" maxlength="60" />
+        </div>
+        <div class="field">
+          <label class="fieldLabel">Logo image</label>
+          <div class="imgEditPreview">
+            <img id="edLogoPreview" src="${escapeHtml(cfg.brand.badgeUrl)}" alt="Logo preview" />
+            <div style="flex:1; min-width:0;">
+              <input id="edLogoFile" type="file" accept="image/*" />
+            </div>
+          </div>
+          <label class="fieldLabel" for="edLogoUrl" style="font-size:12.5px; color:var(--muted);">Or paste image path / URL (e.g. assets/logo.jpeg)</label>
+          <input id="edLogoUrl" type="text" value="${escapeHtml(cfg.brand.badgeUrl)}" />
+        </div>
+      `,
+      onMount: (body) =>
+        bindImageUploadControl(body, {
+          fileInputId: "edLogoFile",
+          urlInputId: "edLogoUrl",
+          previewImgId: "edLogoPreview",
+        }),
+      onSave: async (body) => {
+        await saveSegmentConfig("brand", {
+          title: body.querySelector("#edBrandTitle").value.trim() || cfg.brand.title,
+          subtitle: body.querySelector("#edBrandSub").value.trim(),
+          badgeUrl: body.querySelector("#edLogoUrl").value.trim() || cfg.brand.badgeUrl,
+        });
+        closeModal();
+      },
+    });
+  }
+
+  function openBannerEditor() {
+    openModal({
+      title: "Edit Hero Banner",
+      html: `
+        <div class="field">
+          <label class="fieldLabel">Upload new banner image</label>
+          <div class="imgEditPreview">
+            <img id="edBannerPreview" src="${escapeHtml(cfg.event.bannerUrl)}" alt="Banner preview" style="width:92px; height:92px;" />
+            <div style="flex:1; min-width:0;">
+              <input id="edBannerFile" type="file" accept="image/*" />
+            </div>
+          </div>
+        </div>
+        <div class="field">
+          <label class="fieldLabel" for="edBannerUrl">Or paste banner path / URL (e.g. assets/image.jpeg)</label>
+          <input id="edBannerUrl" type="text" value="${escapeHtml(cfg.event.bannerUrl)}" />
+        </div>
+        <div class="field">
+          <label class="fieldLabel" for="edBannerAlt">Banner alt description</label>
+          <input id="edBannerAlt" type="text" value="${escapeHtml(cfg.event.bannerAlt || "")}" />
+        </div>
+      `,
+      onMount: (body) =>
+        bindImageUploadControl(body, {
+          fileInputId: "edBannerFile",
+          urlInputId: "edBannerUrl",
+          previewImgId: "edBannerPreview",
+        }),
+      onSave: async (body) => {
+        await saveSegmentConfig("banner", {
+          bannerUrl: body.querySelector("#edBannerUrl").value.trim() || cfg.event.bannerUrl,
+          bannerAlt: body.querySelector("#edBannerAlt").value.trim(),
+        });
+        closeModal();
+      },
+    });
+  }
+
+  function openEventEditor() {
+    const ev = cfg.event;
+    openModal({
+      title: "Edit Event Summary & Payment",
+      html: `
+        <div class="grid2">
+          <div class="field">
+            <label class="fieldLabel" for="edEvStatus">Registration status</label>
+            <select id="edEvStatus">
+              <option value="open" ${ev.status === "open" ? "selected" : ""}>Registration open</option>
+              <option value="closed" ${ev.status !== "open" ? "selected" : ""}>Registration closed</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="fieldLabel" for="edEvTeamSize">Format (drivers per entry)</label>
+            <input id="edEvTeamSize" type="text" inputmode="numeric" value="${escapeHtml(ev.teamSize)}" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="fieldLabel" for="edEvTitle">Event title</label>
+          <input id="edEvTitle" type="text" value="${escapeHtml(ev.title)}" />
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label class="fieldLabel" for="edEvDate">Event date</label>
+            <input id="edEvDate" type="text" value="${escapeHtml(ev.dateText)}" />
+          </div>
+          <div class="field">
+            <label class="fieldLabel" for="edEvVenue">Venue / location</label>
+            <input id="edEvVenue" type="text" value="${escapeHtml(ev.venue)}" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="fieldLabel" for="edEvDeadline">Registration deadline</label>
+          <input id="edEvDeadline" type="text" value="${escapeHtml(ev.deadlineText)}" />
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label class="fieldLabel" for="edEvMaxSlots">Total slots</label>
+            <input id="edEvMaxSlots" type="text" inputmode="numeric" value="${escapeHtml(ev.maxSlots)}" />
+          </div>
+          <div class="field">
+            <label class="fieldLabel" for="edEvHoldMin">Hold timer (minutes)</label>
+            <input id="edEvHoldMin" type="text" inputmode="numeric" value="${escapeHtml(ev.holdMinutes)}" />
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label class="fieldLabel" for="edEvCurrency">Currency</label>
+            <input id="edEvCurrency" type="text" value="${escapeHtml(ev.currency)}" />
+          </div>
+          <div class="field">
+            <label class="fieldLabel" for="edEvFee">Entry fee amount</label>
+            <input id="edEvFee" type="text" inputmode="decimal" value="${escapeHtml(ev.feeAmount)}" />
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label class="fieldLabel" for="edEvPayMode">Payment mode</label>
+            <select id="edEvPayMode">
+              <option value="Both" ${ev.paymentMode === "Both" ? "selected" : ""}>QR transfer + Cash</option>
+              <option value="QR" ${ev.paymentMode === "QR" ? "selected" : ""}>QR transfer only</option>
+              <option value="Cash" ${ev.paymentMode === "Cash" ? "selected" : ""}>Cash at event only</option>
+              <option value="Free" ${ev.paymentMode === "Free" ? "selected" : ""}>Free entry</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="fieldLabel" for="edEvRecipient">Payment recipient name</label>
+            <input id="edEvRecipient" type="text" value="${escapeHtml(ev.paymentRecipient || "")}" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="fieldLabel">Payment QR code image</label>
+          <div class="imgEditPreview">
+            <img id="edQrPreview" src="${escapeHtml(ev.paymentQrUrl)}" alt="Payment QR preview" />
+            <div style="flex:1; min-width:0;">
+              <input id="edQrFile" type="file" accept="image/*" />
+            </div>
+          </div>
+          <input id="edQrUrl" type="text" value="${escapeHtml(ev.paymentQrUrl)}" placeholder="QR image path / URL" />
+        </div>
+        <label class="checkRow" style="margin-top:4px;">
+          <input id="edEvShowRoster" type="checkbox" ${ev.showRoster ? "checked" : ""} />
+          <span>Show Registered Driver list on event page</span>
+        </label>
+      `,
+      onMount: (body) =>
+        bindImageUploadControl(body, {
+          fileInputId: "edQrFile",
+          urlInputId: "edQrUrl",
+          previewImgId: "edQrPreview",
+        }),
+      onSave: async (body) => {
+        await saveSegmentConfig("event", {
+          status: body.querySelector("#edEvStatus").value,
+          teamSize: Math.max(1, parseInt(body.querySelector("#edEvTeamSize").value, 10) || 1),
+          title: body.querySelector("#edEvTitle").value.trim() || ev.title,
+          dateText: body.querySelector("#edEvDate").value.trim(),
+          venue: body.querySelector("#edEvVenue").value.trim(),
+          deadlineText: body.querySelector("#edEvDeadline").value.trim(),
+          maxSlots: Math.max(1, parseInt(body.querySelector("#edEvMaxSlots").value, 10) || 60),
+          holdMinutes: Math.max(1, parseInt(body.querySelector("#edEvHoldMin").value, 10) || 30),
+          currency: body.querySelector("#edEvCurrency").value.trim() || "RM",
+          feeAmount: Math.max(0, parseFloat(body.querySelector("#edEvFee").value) || 0),
+          paymentMode: body.querySelector("#edEvPayMode").value,
+          paymentRecipient: body.querySelector("#edEvRecipient").value.trim(),
+          paymentQrUrl: body.querySelector("#edQrUrl").value.trim() || ev.paymentQrUrl,
+          showRoster: body.querySelector("#edEvShowRoster").checked,
+        });
+        closeModal();
+      },
+    });
+  }
+
+  function openStagesEditor() {
+    const renderRowsHtml = (stages) =>
+      stages
+        .map(
+          (s) => `
+          <div class="dynRow stageRow">
+            <input type="text" class="stCode" value="${escapeHtml(s.code)}" placeholder="SS1" />
+            <input type="text" class="stGates" inputmode="numeric" value="${escapeHtml(s.gates)}" placeholder="Gates" />
+            <input type="text" class="stTime" inputmode="numeric" value="${escapeHtml(s.timeLimitMin)}" placeholder="Min" />
+            <button type="button" class="iconRemoveBtn" title="Remove stage">×</button>
+          </div>`
+        )
+        .join("");
+
+    openModal({
+      title: "Edit Special Stages",
+      html: `
+        <div class="dynRow stageRow" style="margin-bottom:4px; font-size:12px; color:var(--muted); font-weight:700;">
+          <span>Stage</span><span>Gates</span><span>Time (min)</span><span></span>
+        </div>
+        <div id="stagesEditorRows">${renderRowsHtml(cfg.stages || [])}</div>
+        <button type="button" class="btn full" id="addStageRowBtn" style="margin-top:8px;">+ Add stage</button>
+      `,
+      onMount: (body) => {
+        const container = body.querySelector("#stagesEditorRows");
+        container.addEventListener("click", (e) => {
+          if (e.target.classList.contains("iconRemoveBtn")) {
+            e.target.closest(".dynRow").remove();
+          }
+        });
+        body.querySelector("#addStageRowBtn").addEventListener("click", () => {
+          const count = container.querySelectorAll(".dynRow").length + 1;
+          const wrap = document.createElement("div");
+          wrap.className = "dynRow stageRow";
+          wrap.innerHTML = `
+            <input type="text" class="stCode" value="SS${count}" placeholder="SS${count}" />
+            <input type="text" class="stGates" inputmode="numeric" value="10" placeholder="Gates" />
+            <input type="text" class="stTime" inputmode="numeric" value="10" placeholder="Min" />
+            <button type="button" class="iconRemoveBtn" title="Remove stage">×</button>`;
+          container.appendChild(wrap);
+        });
+      },
+      onSave: async (body) => {
+        const rows = Array.from(body.querySelectorAll("#stagesEditorRows .dynRow"));
+        const nextStages = rows
+          .map((r) => ({
+            code: r.querySelector(".stCode").value.trim(),
+            gates: Math.max(1, parseInt(r.querySelector(".stGates").value, 10) || 10),
+            timeLimitMin: Math.max(1, parseInt(r.querySelector(".stTime").value, 10) || 10),
+          }))
+          .filter((s) => s.code);
+        await saveSegmentConfig("stages", nextStages);
+        closeModal();
+      },
+    });
+  }
+
+  function openRulesEditor() {
+    const r = cfg.rules;
+    const renderPenalties = (penalties) =>
+      penalties
+        .map(
+          (p) => `
+          <div class="dynRow penaltyRow">
+            <input type="text" class="penType" value="${escapeHtml(p.type)}" placeholder="Penalty type" />
+            <input type="text" class="penVal" value="${escapeHtml(p.value)}" placeholder="-10 pts / tap" />
+            <button type="button" class="iconRemoveBtn" title="Remove penalty">×</button>
+          </div>`
+        )
+        .join("");
+
+    openModal({
+      title: "Edit Event Rules & Scoring",
+      html: `
+        <div class="field">
+          <label class="fieldLabel" for="edRulesBanner">Live settings banner text</label>
+          <input id="edRulesBanner" type="text" value="${escapeHtml(r.liveBanner)}" />
+        </div>
+        <div class="field">
+          <label class="fieldLabel" for="edFormatName">Scoring format name</label>
+          <input id="edFormatName" type="text" value="${escapeHtml(r.scoringFormatName)}" />
+        </div>
+        <div class="field">
+          <label class="fieldLabel" for="edFormatDesc">Scoring format description</label>
+          <textarea id="edFormatDesc" rows="2">${escapeHtml(r.scoringFormatDesc)}</textarea>
+        </div>
+        <div class="field">
+          <label class="fieldLabel" for="edPdfUrl">Optional Event Rules PDF URL</label>
+          <input id="edPdfUrl" type="text" value="${escapeHtml(cfg.event.eventPdfUrl || "")}" placeholder="https://..." />
+        </div>
+        <div class="field">
+          <label class="fieldLabel">Penalty settings</label>
+          <div id="penaltyEditorRows">${renderPenalties(r.penalties || [])}</div>
+          <button type="button" class="btn full" id="addPenaltyRowBtn" style="margin-top:6px;">+ Add penalty</button>
+        </div>
+        <div class="field">
+          <label class="fieldLabel" for="edPenaltyFoot">Penalty footnote</label>
+          <textarea id="edPenaltyFoot" rows="2">${escapeHtml(r.penaltyFootnote)}</textarea>
+        </div>
+        <div class="field">
+          <label class="fieldLabel" for="edScoringWorks">How scoring works (one bullet per line)</label>
+          <textarea id="edScoringWorks" rows="5">${escapeHtml((r.howScoringWorks || []).join("\n"))}</textarea>
+        </div>
+        <div class="field">
+          <label class="fieldLabel" for="edImportantRules">Important rules (one bullet per line)</label>
+          <textarea id="edImportantRules" rows="4">${escapeHtml((r.importantRules || []).join("\n"))}</textarea>
+        </div>
+      `,
+      onMount: (body) => {
+        const container = body.querySelector("#penaltyEditorRows");
+        container.addEventListener("click", (e) => {
+          if (e.target.classList.contains("iconRemoveBtn")) {
+            e.target.closest(".dynRow").remove();
+          }
+        });
+        body.querySelector("#addPenaltyRowBtn").addEventListener("click", () => {
+          const wrap = document.createElement("div");
+          wrap.className = "dynRow penaltyRow";
+          wrap.innerHTML = `
+            <input type="text" class="penType" value="" placeholder="NEW PENALTY" />
+            <input type="text" class="penVal" value="-10 pts / tap" placeholder="-10 pts / tap" />
+            <button type="button" class="iconRemoveBtn" title="Remove penalty">×</button>`;
+          container.appendChild(wrap);
+        });
+      },
+      onSave: async (body) => {
+        const penRows = Array.from(body.querySelectorAll("#penaltyEditorRows .dynRow"));
+        const penalties = penRows
+          .map((row) => ({
+            type: row.querySelector(".penType").value.trim(),
+            value: row.querySelector(".penVal").value.trim(),
+          }))
+          .filter((p) => p.type);
+
+        const splitLines = (txt) =>
+          String(txt || "")
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+
+        const pdfUrl = body.querySelector("#edPdfUrl").value.trim();
+        if (pdfUrl !== (cfg.event.eventPdfUrl || "")) {
+          cfg.event.eventPdfUrl = pdfUrl;
+        }
+
+        await saveSegmentConfig("rules", {
+          liveBanner: body.querySelector("#edRulesBanner").value.trim(),
+          scoringFormatName: body.querySelector("#edFormatName").value.trim(),
+          scoringFormatDesc: body.querySelector("#edFormatDesc").value.trim(),
+          penalties,
+          penaltyFootnote: body.querySelector("#edPenaltyFoot").value.trim(),
+          howScoringWorks: splitLines(body.querySelector("#edScoringWorks").value),
+          importantRules: splitLines(body.querySelector("#edImportantRules").value),
+        });
+        closeModal();
+      },
+    });
+  }
+
+  function openRosterManager() {
+    openModal({
+      title: "Manage Registered Drivers (Excel)",
+      hideFooterSave: true,
+      html: `<p class="muted">Loading registered drivers…</p>`,
+      onMount: (body) => {
+        const renderManager = () => {
+          const localMap = getStoredEntries();
+          const entries = Object.values(localMap).sort((a, b) => (a.raceNumber || 0) - (b.raceNumber || 0));
+
+          const topActionsHtml = `
+            <div class="editorBarActions" style="margin-bottom:12px;">
+              <button type="button" class="btn mini" id="mgrSaveExcelBtn">↓ Save Excel (.xlsx)</button>
+              <button type="button" class="btn mini" id="mgrImportExcelBtn">↑ Load .xlsx</button>
+              ${entries.length ? `<button type="button" class="btn mini danger" id="clearLocalEntriesBtn">Clear all entries</button>` : ""}
+            </div>
+          `;
+
+          const cardsHtml = entries.length
+            ? entries
+                .map((e) => {
+                  const receiptLink =
+                    e.receipt && e.receipt.dataUrl
+                      ? `<a href="${escapeHtml(e.receipt.dataUrl)}" download="${escapeHtml(e.receipt.name || "receipt")}">Download receipt (${escapeHtml(e.receipt.name || "file")})</a>`
+                      : e.receiptName
+                      ? `<span class="muted">Receipt: ${escapeHtml(e.receiptName)}</span>`
+                      : "";
+                  return `
+                  <div class="adminEntryCard" data-code="${escapeHtml(e.code)}">
+                    <div class="adminEntryTop">
+                      <div>
+                        <span class="raceNum">#${escapeHtml(e.raceNumber)}</span>
+                        <strong>${escapeHtml(e.name)}</strong>
+                      </div>
+                      <span class="muted" style="font-size:12px;">${escapeHtml(e.code)}</span>
+                    </div>
+                    <div class="muted" style="font-size:13px;">
+                      WhatsApp: ${escapeHtml(e.phone || "-")} · ${escapeHtml(e.paymentMethod || "")} (${escapeHtml(e.paymentStatus || "")})
+                    </div>
+                    ${receiptLink ? `<div class="driveLinks">${receiptLink}</div>` : ""}
+                    <div class="adminEntryControls">
+                      <select class="entryStatusSelect">
+                        ${["Confirmed", "Approved", "Awaiting review", "Checked in", "Cancelled"]
+                          .map((st) => `<option value="${st}" ${e.status === st ? "selected" : ""}>${st}</option>`)
+                          .join("")}
+                      </select>
+                      <button type="button" class="btn mini saveEntryBtn">Update</button>
+                      <button type="button" class="btn mini danger delEntryBtn">Delete</button>
+                    </div>
+                  </div>`;
+                })
+                .join("")
+            : `<p class="muted" style="margin-bottom:14px;">No registered drivers yet.</p>`;
+
+          body.innerHTML = `
+            ${topActionsHtml}
+            <div class="cardBox" style="background:var(--input-bg); margin-bottom:14px;">
+              <p class="eyebrow">ADD DRIVER MANUALLY</p>
+              <div class="grid2">
+                <input id="addDrvName" type="text" placeholder="DRIVER NAME" />
+                <input id="addDrvPhone" type="tel" placeholder="+60 12 345 6789" />
+              </div>
+              <button type="button" class="go" id="addManualDrvBtn" style="margin-top:10px; min-height:42px;">
+                + Add to Roster
+              </button>
+            </div>
+            <div>${cardsHtml}</div>
+          `;
+
+          body.querySelector("#mgrSaveExcelBtn").addEventListener("click", () => saveToExcelNow());
+          body.querySelector("#mgrImportExcelBtn").addEventListener("click", async () => {
+            const ok = await openExistingLocalExcelFile();
+            if (ok) renderManager();
+          });
+
+          const clearBtn = body.querySelector("#clearLocalEntriesBtn");
+          if (clearBtn) {
+            clearBtn.addEventListener("click", async () => {
+              if (!window.confirm("Clear all registered driver entries?")) return;
+              const keys = storageKeys();
+              localStorage.removeItem(keys.entries);
+              localStorage.removeItem(keys.savedCode);
+              clearHold();
+              renderOverviewDynamic();
+              if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: false });
+              else showAlert("Cleared registered entries.", { busy: true, autoClearMs: 2500 });
+              renderManager();
+            });
+          }
+
+          body.querySelector("#addManualDrvBtn").addEventListener("click", async () => {
+            const nameInp = body.querySelector("#addDrvName");
+            const phoneInp = body.querySelector("#addDrvPhone");
+            const name = nameInp.value.trim().toUpperCase();
+            const phone = phoneInp.value.trim() || "-";
+            if (!name) return;
+            const currentMap = getStoredEntries();
+            saveStoredEntry({
+              code: generatePassCode(),
+              eventId: cfg.event.id,
+              raceNumber: computeNextRaceNumber(currentMap),
+              name,
+              members: [],
+              phone,
+              paymentMethod: "Cash",
+              paymentStatus: "Added by organiser",
+              status: "Approved",
+              checkedIn: false,
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            });
+            renderOverviewDynamic();
+            if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: true });
+            renderManager();
+          });
+
+          body.querySelectorAll(".saveEntryBtn").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+              const card = btn.closest(".adminEntryCard");
+              const code = card.dataset.code;
+              const status = card.querySelector(".entryStatusSelect").value;
+              const currentMap = getStoredEntries();
+              if (currentMap[code]) {
+                currentMap[code].status = status;
+                currentMap[code].checkedIn = status === "Checked in";
+                currentMap[code].updatedAt = Date.now();
+                saveStoredEntry(currentMap[code]);
+                renderOverviewDynamic();
+                if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: false });
+                else showAlert("Entry status updated.", { busy: true, autoClearMs: 2000 });
+              }
+            });
+          });
+
+          body.querySelectorAll(".delEntryBtn").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+              const card = btn.closest(".adminEntryCard");
+              const code = card.dataset.code;
+              if (!window.confirm(`Delete registration ${code}?`)) return;
+              deleteLocalEntry(code);
+              renderOverviewDynamic();
+              if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: true });
+              renderManager();
+            });
+          });
+        };
+
+        renderManager();
+      },
+    });
+  }
+
+  function openExcelStorageModal() {
+    const supportsFsAccess = typeof window.showSaveFilePicker === "function";
+    openModal({
+      title: "Local Excel (.xlsx) Storage",
+      hideFooterSave: true,
+      html: `
+        <p class="muted" style="margin-bottom:12px;">
+          All registered drivers and all 5 editable segments (<strong>Brand</strong>, <strong>Banner</strong>, <strong>Event</strong>, <strong>Special Stages</strong>, and <strong>Rules</strong>) are stored in a real multi-sheet Excel workbook (<code>.xlsx</code>) with 3 tabs: <code>Registrations</code>, <code>Segments</code>, and <code>Config</code>.
+        </p>
+
+        <div class="cardBox" style="background:var(--input-bg); margin-bottom:12px;">
+          <div class="space" style="margin-bottom:10px;">
+            <strong style="font-size:14px;">Current Excel status</strong>
+            <span class="syncPill ${state.excelFileHandle || state.excelSource === "repo_xlsx" ? "connected" : ""}" id="modalExcelStatus">
+              ${state.excelFileHandle ? `Auto-saving to ${escapeHtml(state.excelFileName)}` : escapeHtml(el.excelSyncPill.textContent)}
+            </span>
+          </div>
+
+          <div class="btnStack">
+            ${
+              supportsFsAccess
+                ? `<button type="button" class="go" id="linkSaveExcelBtn">Link / Create Local Excel (.xlsx) · Auto-Save</button>`
+                : ""
+            }
+            <button type="button" class="btn full" id="openExistingExcelBtn">
+              ↑ Open Existing Excel (.xlsx) from Local Drive
+            </button>
+            <button type="button" class="btn full" id="downloadExcelBtn">
+              ↓ Download Excel Workbook (${escapeHtml(state.excelFileName)})
+            </button>
+            <button type="button" class="btn full" id="reloadRepoExcelBtn">
+              ↻ Reload Repo Workbook (${escapeHtml(cfg.excelDataUrl)})
+            </button>
+          </div>
+        </div>
+
+        <div class="setupStepsBox">
+          <strong style="color:var(--ink);">Deploying to GitHub Pages</strong>
+          <ol>
+            <li>Click <strong>Link / Create Local Excel (.xlsx)</strong> and select <code>data/registrations.xlsx</code> inside your project folder (or download <code>registrations.xlsx</code> and move it into <code>data/</code>).</li>
+            <li>Every segment edit and registration automatically updates all 3 Excel tabs (<code>Registrations</code>, <code>Segments</code>, <code>Config</code>) right on your local drive.</li>
+            <li>Commit and push your project folder (including <code>data/registrations.xlsx</code>) to GitHub and enable <strong>GitHub Pages</strong> — visitors automatically load the latest drivers &amp; segments from <code>data/registrations.xlsx</code>!</li>
+          </ol>
+        </div>
+      `,
+      onMount: (body) => {
+        const linkBtn = body.querySelector("#linkSaveExcelBtn");
+        if (linkBtn) {
+          linkBtn.addEventListener("click", async () => {
+            const ok = await linkNewOrSaveLocalExcelFile();
+            if (ok) closeModal();
+          });
+        }
+        body.querySelector("#openExistingExcelBtn").addEventListener("click", async () => {
+          const ok = await openExistingLocalExcelFile();
+          if (ok) closeModal();
+        });
+        body.querySelector("#downloadExcelBtn").addEventListener("click", () => {
+          downloadExcelWorkbook();
+        });
+        body.querySelector("#reloadRepoExcelBtn").addEventListener("click", async () => {
+          await loadFromRepoExcel({ silent: false });
+          closeModal();
+        });
+      },
+    });
+  }
+
+  /* ============================================
+   * Event Listeners
+   * ============================================ */
+
+  function bindEvents() {
+    el.editModeBtn.addEventListener("click", () => setEditMode(!state.editMode));
+    el.doneEditingBtn.addEventListener("click", () => setEditMode(false));
+    el.openExcelStorageBtn.addEventListener("click", openExcelStorageModal);
+    el.saveExcelNowBtn.addEventListener("click", () => saveToExcelNow());
+    el.downloadRosterXlsxBtn.addEventListener("click", () => saveToExcelNow());
+
+    el.resetDefaultsBtn.addEventListener("click", async () => {
+      if (!window.confirm("Reset all edited segments back to config.js defaults?")) return;
+      localStorage.removeItem(GLOBAL_KEYS.overrides);
+      loadLocalOverridesIntoCfg();
+      renderAllContent();
+      if (state.excelFileHandle) {
+        await writeToLinkedExcelFile({ silent: false });
+      } else {
+        showAlert("Restored default segment values.", { busy: true, autoClearMs: 2500 });
+      }
+    });
+
+    document.querySelectorAll("[data-edit-segment]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const seg = btn.dataset.editSegment;
+        if (seg === "brand") openBrandEditor();
+        else if (seg === "banner") openBannerEditor();
+        else if (seg === "event") openEventEditor();
+        else if (seg === "roster") openRosterManager();
+        else if (seg === "stages") openStagesEditor();
+        else if (seg === "rules") openRulesEditor();
+      });
+    });
+
+    el.refreshRosterBtn.addEventListener("click", async () => {
+      if (state.excelFileHandle) {
+        try {
+          const file = await state.excelFileHandle.getFile();
+          const res = await applyWorkbookBuffer(await file.arrayBuffer(), {
+            source: "linked_file",
+            fileName: state.excelFileName,
+          });
+          showAlert(`Reloaded ${state.excelFileName} (${res.count} registered).`, {
+            busy: true,
+            autoClearMs: 3000,
+          });
+          return;
+        } catch (err) {
+          showAlert(`Could not reload ${state.excelFileName}: ${err.message}`);
+          return;
+        }
+      }
+      await loadFromRepoExcel({ silent: false });
+    });
+
+    // Roster pagination controls (15 per page)
+    el.rosterPrevBtn.addEventListener("click", () => {
+      if (state.rosterPage > 1) {
+        state.rosterPage -= 1;
+        renderOverviewDynamic();
+      }
+    });
+    el.rosterNextBtn.addEventListener("click", () => {
+      const totalPages = Math.max(1, Math.ceil(getCombinedRoster().length / ROSTER_PAGE_SIZE));
+      if (state.rosterPage < totalPages) {
+        state.rosterPage += 1;
+        renderOverviewDynamic();
+      }
+    });
+    el.rosterPageNumbers.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-roster-page]");
+      if (!btn) return;
+      const targetPage = parseInt(btn.dataset.rosterPage, 10);
+      if (Number.isFinite(targetPage)) {
+        state.rosterPage = targetPage;
+        renderOverviewDynamic();
+      }
+    });
+
+    // Modal controls
+    el.closeModalBtn.addEventListener("click", closeModal);
+    el.cancelModalBtn.addEventListener("click", closeModal);
+    el.editorModal.addEventListener("click", (e) => {
+      if (e.target === el.editorModal) closeModal();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !el.editorModal.hidden) closeModal();
+    });
+    el.saveModalBtn.addEventListener("click", async () => {
+      if (typeof state.activeModalSave === "function") {
+        el.saveModalBtn.disabled = true;
+        try {
+          await state.activeModalSave(el.modalBody);
+        } finally {
+          el.saveModalBtn.disabled = false;
+        }
+      }
+    });
+
+    // Registration Start
+    const startRegistrationFlow = () => {
+      if (state.editMode) setEditMode(false);
+      const { available } = getCapacityStats();
+      if (cfg.event.status !== "open" || available <= 0) {
+        showAlert("Registration is currently unavailable.");
+        return;
+      }
+      const savedCode = getSavedPassCode();
+      const entries = getStoredEntries();
+      if (savedCode && entries[savedCode]) {
+        const proceed = window.confirm(
+          "You already have a saved entry pass on this device. Start a new registration anyway?"
+        );
+        if (!proceed) return;
+      }
+      resetFormForNewRegistration();
+    };
+
+    el.topRegisterBtn.addEventListener("click", startRegistrationFlow);
+    el.bottomRegisterBtn.addEventListener("click", startRegistrationFlow);
+
+    el.openSavedBtn.addEventListener("click", () => {
+      const saved = getSavedPassCode();
+      if (saved) lookupAndOpenTicket(saved);
+    });
+
+    el.headerActionBtn.addEventListener("click", () => {
+      if (state.view === "overview") {
+        if (state.editMode) setEditMode(false);
+        setView("lookup");
+      } else {
+        if (!confirmLeaveFormIfNeeded()) return;
+        setView("overview");
+      }
+    });
+
+    el.brandHomeLink.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (state.editMode) {
+        openBrandEditor();
+        return;
+      }
+      if (state.view === "overview") return;
+      if (!confirmLeaveFormIfNeeded()) return;
+      setView("overview");
+    });
+
+    el.tabStep1.addEventListener("click", () => {
+      if (state.step !== 1) setStep(1);
+    });
+    el.tabStep2.addEventListener("click", () => {
+      if (state.step !== 2 && validateStep1()) setStep(2);
+    });
+    el.nextStep.addEventListener("click", () => {
+      if (validateStep1()) setStep(2);
+    });
+    el.editDetails.addEventListener("click", () => setStep(1));
+
+    el.paymentMethod.addEventListener("change", updatePaymentUI);
+    el.receiptFile.addEventListener("change", handleReceiptChange);
+    el.clearFileBtn.addEventListener("click", () => {
+      state.selectedReceipt = null;
+      el.receiptFile.value = "";
+      el.filePreview.hidden = true;
+      el.filePreviewName.textContent = "";
+    });
+
+    el.entryForm.addEventListener("submit", handleFormSubmit);
+
+    // Lookup
+    el.passCodeInput.addEventListener("input", () => {
+      el.passCodeInput.value = el.passCodeInput.value.toUpperCase();
+    });
+    el.lookupForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      lookupAndOpenTicket(el.passCodeInput.value);
+    });
+
+    // Ticket actions
+    el.copyCodeBtn.addEventListener("click", async () => {
+      const code = el.ticketPassCode.textContent;
+      try {
+        await navigator.clipboard.writeText(code);
+        el.copyCodeBtn.textContent = "Copied!";
+        window.setTimeout(() => {
+          el.copyCodeBtn.textContent = "Copy private code";
+        }, 1800);
+      } catch {
+        showAlert(`Private pass code: ${code}`, { busy: true, autoClearMs: 3500 });
+      }
+    });
+
+    el.editRegBtn.addEventListener("click", () => {
+      const entry = state.activeTicketEntry || getStoredEntries()[state.activeTicketCode];
+      if (entry) startEditRegistration(entry);
+    });
+
+    el.confirmAttendanceBtn.addEventListener("click", async () => {
+      const code = state.activeTicketCode;
+      if (!code) return;
+      const entries = getStoredEntries();
+      const entry = entries[code];
+      if (!entry) return;
+      entry.checkedIn = true;
+      entry.status = "Checked in";
+      entry.updatedAt = Date.now();
+      saveStoredEntry(entry);
+      renderTicketFromEntry(entry);
+      if (state.excelFileHandle) {
+        await writeToLinkedExcelFile({ silent: false });
+      } else {
+        showAlert("Attendance confirmed! Show this pass at check-in.", {
+          busy: true,
+          autoClearMs: 4000,
+        });
+      }
+    });
+
+    el.refreshStatusBtn.addEventListener("click", () => {
+      if (!state.activeTicketCode) return;
+      lookupAndOpenTicket(state.activeTicketCode);
+      showAlert("Status is up to date.", { busy: true, autoClearMs: 2500 });
+    });
+
+    el.printPassBtn.addEventListener("click", () => window.print());
+    el.ticketBackEventBtn.addEventListener("click", () => setView("overview"));
+  }
+
+  // Initialize
+  renderAllContent();
+  bindEvents();
+  loadFromRepoExcel({ silent: true });
+})();

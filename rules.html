@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1220" />
+    <title>Event Rules — CRAZY CRAWLER</title>
+    <link rel="icon" href="assets/logo.jpeg" />
+    <link rel="stylesheet" href="css/style.css?v=8" />
+  </head>
+  <body class="racepage">
+    <div id="race">
+      <header class="regTop">
+        <a href="index.html" class="regBrand">
+          <img id="brandBadge" src="assets/logo.jpeg" alt="Crazy Crawler logo" width="40" height="40" />
+          <span class="regBrandText">
+            <b id="brandTitle">CRAZY CRAWLER</b>
+            <small id="brandSubtitle">RC CRAWLER · EVENT RULES</small>
+          </span>
+        </a>
+        <a href="index.html" class="btn compact">← Registration</a>
+      </header>
+
+      <main id="content">
+        <p class="eyebrow" id="rulesEventEyebrow">BORNEO RC SAFARI</p>
+        <h1 style="margin-bottom: 14px;">Event Rules &amp; Scoring</h1>
+
+        <div class="liveRulesPanel" style="margin-top: 0;">
+          <div class="liveStatusBanner" id="rulesLiveBanner"></div>
+
+          <div class="ruleCard">
+            <h4>Selected scoring format</h4>
+            <p class="ruleFormatTitle" id="scoringFormatName"></p>
+            <p id="scoringFormatDesc"></p>
+          </div>
+
+          <div class="ruleCard">
+            <h4>Penalty settings</h4>
+            <table class="penaltyTable" aria-label="Penalty settings">
+              <thead>
+                <tr>
+                  <th>Penalty type</th>
+                  <th>Value from Main Control</th>
+                </tr>
+              </thead>
+              <tbody id="penaltiesBody"></tbody>
+            </table>
+            <p class="ruleFootnote" id="penaltyFootnote"></p>
+          </div>
+
+          <div class="ruleCard">
+            <h4>How scoring works</h4>
+            <ul class="ruleList" id="scoringWorksList"></ul>
+          </div>
+
+          <div class="ruleCard">
+            <h4>Important rules</h4>
+            <ul class="ruleList" id="importantRulesList"></ul>
+          </div>
+        </div>
+
+        <section class="cardBox">
+          <h2>Special stages</h2>
+          <table class="dataTable" aria-label="Special stages">
+            <thead>
+              <tr>
+                <th>Stage</th>
+                <th>Gates</th>
+                <th>Time limit</th>
+              </tr>
+            </thead>
+            <tbody id="stagesBody"></tbody>
+          </table>
+        </section>
+
+        <a href="index.html" class="go" style="text-decoration: none;">← Back to event registration</a>
+      </main>
+    </div>
+
+    <script src="js/excel-store.js?v=8"></script>
+    <script src="js/config.js?v=8"></script>
+    <script>
+      (async function () {
+        const baseCfg = window.EVENT_CONFIG;
+        if (!baseCfg) return;
+
+        let cfg = JSON.parse(JSON.stringify(baseCfg));
+
+        // 1. Load published workbook from data/registrations.xlsx (if present)
+        try {
+          if (cfg.excelDataUrl && window.ExcelStore) {
+            const resp = await fetch(cfg.excelDataUrl + "?t=" + Date.now());
+            if (resp.ok) {
+              const wb = await window.ExcelStore.readWorkbook(await resp.arrayBuffer());
+              const configRows = wb.Config || [];
+              for (let i = 1; i < configRows.length; i++) {
+                const key = String(configRows[i][0] || "").trim();
+                const raw = configRows[i][1];
+                if (!key || !raw) continue;
+                try {
+                  const val = JSON.parse(raw);
+                  if (key === "brand") cfg.brand = { ...cfg.brand, ...val };
+                  else if (key === "event") cfg.event = { ...cfg.event, ...val };
+                  else if (key === "banner") cfg.event = { ...cfg.event, ...val };
+                  else if (key === "stages" && Array.isArray(val)) cfg.stages = val;
+                  else if (key === "rules") cfg.rules = { ...cfg.rules, ...val };
+                } catch {}
+              }
+            }
+          }
+        } catch {}
+
+        // 2. Apply any local browser edits on top
+        try {
+          const overrideRaw = localStorage.getItem("ccw-config-overrides");
+          if (overrideRaw) {
+            const ov = JSON.parse(overrideRaw);
+            if (ov.brand) cfg.brand = { ...cfg.brand, ...ov.brand };
+            if (ov.event) cfg.event = { ...cfg.event, ...ov.event };
+            if (ov.banner) cfg.event = { ...cfg.event, ...ov.banner };
+            if (Array.isArray(ov.stages)) cfg.stages = ov.stages;
+            if (ov.rules) cfg.rules = { ...cfg.rules, ...ov.rules };
+          }
+        } catch {}
+
+        function esc(s) {
+          return String(s ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;");
+        }
+
+        document.title = `Event Rules — ${cfg.event.title}`;
+        document.getElementById("brandTitle").textContent = cfg.brand.title;
+        document.getElementById("brandBadge").src = cfg.brand.badgeUrl;
+        document.getElementById("rulesEventEyebrow").textContent =
+          `${cfg.event.title} · ${cfg.event.dateText} · ${cfg.event.venue}`;
+
+        document.getElementById("rulesLiveBanner").textContent = cfg.rules.liveBanner;
+        document.getElementById("scoringFormatName").textContent = cfg.rules.scoringFormatName;
+        document.getElementById("scoringFormatDesc").textContent = cfg.rules.scoringFormatDesc;
+        document.getElementById("penaltyFootnote").textContent = cfg.rules.penaltyFootnote;
+
+        const penaltiesBody = document.getElementById("penaltiesBody");
+        penaltiesBody.innerHTML = (cfg.rules.penalties || [])
+          .map((p) => `<tr><td>${esc(p.type)}</td><td class="penaltyVal">${esc(p.value)}</td></tr>`)
+          .join("");
+
+        const scoringList = document.getElementById("scoringWorksList");
+        scoringList.innerHTML = (cfg.rules.howScoringWorks || [])
+          .map((item) => `<li>${esc(item)}</li>`)
+          .join("");
+
+        const importantList = document.getElementById("importantRulesList");
+        importantList.innerHTML = (cfg.rules.importantRules || [])
+          .map((item) => `<li>${esc(item)}</li>`)
+          .join("");
+
+        const stagesBody = document.getElementById("stagesBody");
+        stagesBody.innerHTML = (cfg.stages || [])
+          .map((s) => `<tr><td>${esc(s.code)}</td><td>${esc(s.gates)} gates</td><td>${esc(s.timeLimitMin)} min</td></tr>`)
+          .join("");
+      })();
+    </script>
+  </body>
+</html>

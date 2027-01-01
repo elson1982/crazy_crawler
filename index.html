@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1220" />
+    <title>Event Registration — CRAZY CRAWLER</title>
+    <link rel="icon" href="assets/logo.jpeg" />
+    <link rel="stylesheet" href="css/style.css?v=8" />
+  </head>
+  <body class="racepage">
+    <div id="race">
+      <!-- Sticky Header -->
+      <header class="regTop">
+        <a href="#event" class="regBrand" id="brandHomeLink">
+          <img id="brandBadge" src="assets/logo.jpeg" alt="Crazy Crawler logo" width="40" height="40" />
+          <span class="regBrandText">
+            <b id="brandTitle">CRAZY CRAWLER</b>
+            <small id="brandSubtitle">RC CRAWLER · REGISTRATION</small>
+          </span>
+        </a>
+        <div class="headerActions">
+          <button type="button" class="btn compact editToggle" id="editModeBtn" title="Edit page segments & Local Excel storage">
+            ✎ Edit
+          </button>
+          <button type="button" class="btn compact" id="headerActionBtn">Entry pass</button>
+        </div>
+      </header>
+
+      <!-- Edit Mode Toolbar -->
+      <div id="editorBar" class="editorBar noPrint" hidden>
+        <div class="editorBarTop">
+          <span class="editorBadge">✎ Edit mode · Click any segment to edit</span>
+          <span id="excelSyncPill" class="syncPill">Excel ready · Link .xlsx to auto-save</span>
+        </div>
+        <div class="editorBarActions">
+          <button type="button" class="btn mini" data-edit-segment="brand">✎ Brand &amp; Logo</button>
+          <button type="button" class="btn mini" id="openExcelStorageBtn">📊 Excel Storage (.xlsx)</button>
+          <button type="button" class="btn mini" id="saveExcelNowBtn" title="Save all segments and registrations to Excel (.xlsx)">↓ Save Excel (.xlsx)</button>
+          <button type="button" class="btn mini danger" id="resetDefaultsBtn">Reset defaults</button>
+          <button type="button" class="btn mini" id="doneEditingBtn">Done</button>
+        </div>
+      </div>
+
+      <main id="content">
+        <!-- VIEW 1: EVENT OVERVIEW -->
+        <div id="viewOverview">
+          <!-- SEGMENT: HERO BANNER -->
+          <div class="segmentWrap">
+            <button type="button" class="segEditBtn floating" data-edit-segment="banner">✎ Edit banner</button>
+            <img id="heroBanner" class="hero editableCard" src="assets/image.jpeg" alt="Event banner" />
+          </div>
+
+          <!-- SEGMENT: EVENT SUMMARY -->
+          <section class="eventCard editableCard" aria-labelledby="eventTitle">
+            <div class="segmentHead" style="margin-bottom: 6px;">
+              <span id="statusTag" class="tag live">Registration open</span>
+              <button type="button" class="segEditBtn" data-edit-segment="event">✎ Edit event</button>
+            </div>
+            <h1 id="eventTitle">BORNEO RC SAFARI</h1>
+            <p id="eventPlace" class="place"></p>
+
+            <div class="stats">
+              <div>
+                <small>Format</small>
+                <strong id="statFormat">Solo driver</strong>
+              </div>
+              <div>
+                <small>Entry fee</small>
+                <strong id="statFee">RM50.00 / driver</strong>
+              </div>
+            </div>
+
+            <div class="capacityWrap">
+              <div class="space">
+                <span class="availCount" id="availText">54 of 60 available</span>
+                <span class="takenCount" id="takenText">6 taken or held</span>
+              </div>
+              <progress id="capacityBar" value="6" max="60"></progress>
+            </div>
+
+            <p class="deadline" id="deadlineText"></p>
+
+            <div class="btnStack">
+              <button type="button" class="go" id="topRegisterBtn">Register driver →</button>
+              <button type="button" class="btn full" id="openSavedBtn" hidden>Open saved entry</button>
+            </div>
+          </section>
+
+          <!-- SEGMENT: REGISTERED DRIVER ROSTER (LOCAL EXCEL) -->
+          <section class="confirmed editableCard" id="rosterSection">
+            <div class="segmentHead">
+              <h2 id="rosterHeading">Registered Driver (0)</h2>
+              <div style="display: flex; gap: 6px; align-items: center;">
+                <button type="button" class="btn mini" id="refreshRosterBtn" title="Reload from Excel workbook">
+                  ↻ Reload
+                </button>
+                <button type="button" class="segEditBtn" data-edit-segment="roster">✎ Manage</button>
+              </div>
+            </div>
+            <div class="rosterMetaRow">
+              <span id="rosterSourcePill" class="syncPill">Excel workbook · data/registrations.xlsx</span>
+              <button type="button" class="btn mini noPrint" id="downloadRosterXlsxBtn" style="min-height: 28px; padding: 3px 9px; font-size: 12px;">
+                ↓ Export .xlsx
+              </button>
+            </div>
+            <ul class="rosterList" id="rosterList"></ul>
+            <nav class="rosterPagination" id="rosterPagination" aria-label="Registered drivers pagination" hidden>
+              <span class="pageMeta" id="rosterPageMeta"></span>
+              <div class="pageBtns">
+                <button type="button" class="btn mini" id="rosterPrevBtn">← Prev</button>
+                <span class="pageNumbers" id="rosterPageNumbers"></span>
+                <button type="button" class="btn mini" id="rosterNextBtn">Next →</button>
+              </div>
+            </nav>
+          </section>
+
+          <!-- SEGMENT: EVENT RULES & STAGES -->
+          <section id="eventRules" class="editableCard">
+            <div class="segmentHead">
+              <h2>Event rules</h2>
+              <button type="button" class="segEditBtn" data-edit-segment="rules">✎ Edit rules</button>
+            </div>
+            <p id="eventPdfWrap" hidden>
+              <a id="eventPdfLink" href="#" target="_blank" rel="noopener noreferrer">Download event rules PDF ↗</a>
+            </p>
+
+            <!-- SUB-SEGMENT: SPECIAL STAGES -->
+            <div class="editableBlock" style="margin-bottom: 14px;">
+              <div class="segmentHead" style="margin-top: 8px; margin-bottom: 6px;">
+                <h3>Special stages</h3>
+                <button type="button" class="segEditBtn" data-edit-segment="stages">✎ Edit stages</button>
+              </div>
+              <table class="dataTable" aria-label="Special stages">
+                <thead>
+                  <tr>
+                    <th>Stage</th>
+                    <th>Gates</th>
+                    <th>Time limit</th>
+                  </tr>
+                </thead>
+                <tbody id="stagesBody"></tbody>
+              </table>
+            </div>
+
+            <!-- SUB-SEGMENT: LIVE RULES & PENALTY SETTINGS -->
+            <div class="liveRulesPanel editableBlock" id="liveRulesPanel">
+              <div class="liveStatusBanner" id="rulesLiveBanner"></div>
+
+              <div class="ruleCard">
+                <h4>Selected scoring format</h4>
+                <p class="ruleFormatTitle" id="scoringFormatName"></p>
+                <p id="scoringFormatDesc"></p>
+              </div>
+
+              <div class="ruleCard">
+                <h4>Penalty settings</h4>
+                <table class="penaltyTable" aria-label="Penalty settings">
+                  <thead>
+                    <tr>
+                      <th>Penalty type</th>
+                      <th>Value from Main Control</th>
+                    </tr>
+                  </thead>
+                  <tbody id="penaltiesBody"></tbody>
+                </table>
+                <p class="ruleFootnote" id="penaltyFootnote"></p>
+              </div>
+
+              <div class="ruleCard">
+                <h4>How scoring works</h4>
+                <ul class="ruleList" id="scoringWorksList"></ul>
+              </div>
+
+              <div class="ruleCard">
+                <h4>Important rules</h4>
+                <ul class="ruleList" id="importantRulesList"></ul>
+              </div>
+            </div>
+
+            <a class="rulesFooterLink" href="rules.html" target="_blank" rel="noopener noreferrer">
+              View event rules ↗
+            </a>
+          </section>
+
+          <button type="button" class="go" id="bottomRegisterBtn">Register driver →</button>
+        </div>
+
+        <!-- VIEW 2: MULTI-STEP REGISTRATION FORM -->
+        <form id="entryForm" novalidate hidden>
+          <p class="eyebrow" id="formEyebrow">BORNEO RC SAFARI</p>
+          <h1 id="formHeading">Driver registration</h1>
+
+          <div class="steps" role="tablist" aria-label="Registration steps">
+            <button type="button" class="stepTab active" id="tabStep1" role="tab" aria-selected="true">
+              <span class="stepNum">1</span>
+              <span>Details</span>
+            </button>
+            <button type="button" class="stepTab" id="tabStep2" role="tab" aria-selected="false">
+              <span class="stepNum">2</span>
+              <span>Review &amp; submit</span>
+            </button>
+          </div>
+
+          <p class="hold" id="holdBanner" aria-live="polite">
+            <span id="holdLabel">Place held</span>
+            <span id="holdClock">00:30:00 left</span>
+          </p>
+
+          <!-- Step 1: Details -->
+          <div id="identity" class="cardBox">
+            <div id="identityFields"></div>
+
+            <div class="field">
+              <label class="fieldLabel" for="phoneInput">WhatsApp number</label>
+              <input
+                id="phoneInput"
+                name="phone"
+                type="tel"
+                placeholder="+60 12 345 6789"
+                required
+                maxlength="20"
+                autocomplete="tel"
+              />
+            </div>
+
+            <p class="muted" style="margin-bottom: 16px;">
+              Names may appear in results and the lucky draw. Only the organiser sees your phone number and receipt.
+            </p>
+
+            <button type="button" class="go" id="nextStep">Continue to review →</button>
+          </div>
+
+          <!-- Step 2: Review & Submit -->
+          <div id="review" hidden>
+            <div class="cardBox">
+              <p class="eyebrow">YOUR ENTRY</p>
+              <div class="recapRows" id="recapRows"></div>
+              <button type="button" class="btn full" id="editDetails">Edit details</button>
+            </div>
+
+            <div class="cardBox" id="paymentCard">
+              <div class="space" style="margin-bottom: 12px;">
+                <h2 style="margin: 0;">Payment</h2>
+                <span class="muted" id="paymentFeeNote">RM50.00 per driver</span>
+              </div>
+
+              <div class="field">
+                <label class="fieldLabel" for="paymentMethod">Payment method</label>
+                <select id="paymentMethod" name="method"></select>
+              </div>
+
+              <p class="muted" id="paymentInstructions"></p>
+
+              <div id="proofSection">
+                <a
+                  id="paymentQrLink"
+                  class="paymentQrLink"
+                  href="assets/demo-qr.svg"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open payment QR in a new tab"
+                >
+                  <img id="paymentQrImg" class="payment" src="assets/demo-qr.svg" alt="Payment QR code" />
+                </a>
+
+                <div class="field" style="margin-bottom: 6px;">
+                  <label class="fieldLabel" for="receiptFile">
+                    Attach receipt · JPG, PNG or PDF up to 3 MB
+                  </label>
+                  <input
+                    id="receiptFile"
+                    name="file"
+                    type="file"
+                    accept="image/jpeg,image/png,application/pdf"
+                  />
+                  <div id="filePreview" class="filePreview" hidden>
+                    <span id="filePreviewName"></span>
+                    <button type="button" id="clearFileBtn">Remove</button>
+                  </div>
+                </div>
+              </div>
+
+              <p class="dueSummary" id="dueSummary"></p>
+            </div>
+
+            <div class="cardBox">
+              <a class="rulesFooterLink" href="rules.html" target="_blank" rel="noopener noreferrer">
+                View event rules ↗
+              </a>
+              <label class="checkRow">
+                <input type="checkbox" id="acceptRules" name="accept" required />
+                <span>I agree to the event rules</span>
+              </label>
+            </div>
+
+            <button type="submit" class="go" id="submitRegBtn">Submit registration</button>
+          </div>
+        </form>
+
+        <!-- VIEW 3: ENTRY PASS LOOKUP -->
+        <section id="passLookup" hidden>
+          <h2>Entry pass</h2>
+          <p class="muted" style="margin-bottom: 14px;">
+            Enter the private pass code issued after registration to view status, check in, or print your pass.
+          </p>
+          <form id="lookupForm" novalidate>
+            <div class="field">
+              <label class="fieldLabel" for="passCodeInput">Private pass code</label>
+              <input
+                id="passCodeInput"
+                name="code"
+                type="text"
+                placeholder="e.g. CCW-7K4M-92QX"
+                autocomplete="off"
+                autocapitalize="characters"
+                required
+              />
+            </div>
+            <button type="submit" class="go" id="trackPassBtn">Open my entry</button>
+          </form>
+        </section>
+
+        <!-- VIEW 4: ENTRY PASS TICKET -->
+        <section id="passTicket" class="ticket" hidden>
+          <div class="space" style="margin-bottom: 8px;">
+            <p class="eyebrow" id="ticketEventTitle" style="margin: 0;">BORNEO RC SAFARI</p>
+            <span id="ticketStatusTag" class="tag">Awaiting review</span>
+          </div>
+          <h1 id="ticketPrimaryName" style="margin-top: 4px;">DRIVER NAME</h1>
+          <p class="place" id="ticketSubMeta"></p>
+
+          <div class="passCodeBox">
+            <div>
+              <small class="muted" style="display: block; font-size: 12px;">Private pass code</small>
+              <code id="ticketPassCode">CCW-0000-0000</code>
+            </div>
+            <button type="button" class="btn compact noPrint" id="copyCodeBtn">Copy private code</button>
+          </div>
+
+          <div class="recapRows ticketMeta" id="ticketMetaRows"></div>
+
+          <div class="btnStack noPrint" style="margin-top: 16px;">
+            <div class="btnRow">
+              <button type="button" class="btn" id="editRegBtn">Edit registration</button>
+              <button type="button" class="btn" id="confirmAttendanceBtn">Confirm attendance</button>
+            </div>
+            <div class="btnRow">
+              <button type="button" class="btn" id="refreshStatusBtn">Refresh status</button>
+              <button type="button" class="btn" id="printPassBtn">Print / Save PDF</button>
+            </div>
+            <button type="button" class="btn full" id="ticketBackEventBtn">Back to event overview</button>
+          </div>
+        </section>
+
+        <!-- Sticky Status / Error Alert -->
+        <p id="alertBar" role="alert" aria-live="assertive"></p>
+      </main>
+    </div>
+
+    <!-- Reusable Segment Editor & Google Sync Modal -->
+    <div id="editorModal" class="modalBackdrop noPrint" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modalDialog">
+        <div class="modalHeader">
+          <h2 id="modalTitle">Edit segment</h2>
+          <button type="button" class="btn mini" id="closeModalBtn" aria-label="Close">✕</button>
+        </div>
+        <div class="modalBody" id="modalBody"></div>
+        <div class="modalFooter" id="modalFooter">
+          <button type="button" class="btn" id="cancelModalBtn">Cancel</button>
+          <button type="button" class="go" id="saveModalBtn">Save changes</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="js/excel-store.js?v=8"></script>
+    <script src="js/config.js?v=8"></script>
+    <script src="js/app.js?v=8"></script>
+  </body>
+</html>

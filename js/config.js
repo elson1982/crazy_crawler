@@ -1,0 +1,90 @@
+/**
+ * Event Configuration — Single Source of Truth
+ * All editable segments and registered drivers are stored in a local Excel (.xlsx) workbook
+ * (default: data/registrations.xlsx) so the site works locally and deploys cleanly to GitHub Pages.
+ */
+window.EVENT_CONFIG = {
+  // Path to the Excel workbook inside this repo (loaded automatically on GitHub Pages & localhost).
+  excelDataUrl: "data/registrations.xlsx",
+  excelFileName: "registrations.xlsx",
+
+  brand: {
+    title: "CRAZY CRAWLER",
+    subtitle: "RC CRAWLER · REGISTRATION",
+    badgeUrl: "assets/logo.jpeg",
+  },
+
+  event: {
+    id: "BORNEO-RC-SAFARI-2027",
+    title: "BORNEO RC SAFARI",
+    dateText: "30–31 Jan 2027",
+    venue: "Kiulu, Sabah",
+    deadlineText: "28 Jan 2027, 12:00 pm",
+    status: "open", // "open" | "closed"
+    bannerUrl: "assets/image.jpeg",
+    bannerAlt: "Khai Thomas RC Garage event banner",
+
+    // Team configuration: 1 = Solo driver, >1 = Team of N
+    teamSize: 1,
+
+    // Entry capacity
+    maxSlots: 60,
+    holdMinutes: 30,
+
+    // Pricing & payment modes: "Both" | "QR" | "Cash" | "Free"
+    currency: "RM",
+    feeAmount: 50,
+    paymentMode: "Both",
+    paymentQrUrl: "assets/demo-qr.svg",
+    paymentRecipient: "CRAZY CRAWLER ORGANISER",
+
+    // Display options
+    showRoster: true,
+    nextStartNumber: 101,
+    eventPdfUrl: "",
+  },
+
+  // Keep empty so only real registered drivers (from Excel workbook or new submissions) appear
+  initialRoster: [],
+
+  // Special Stages schedule
+  stages: [
+    { code: "SS1", gates: 10, timeLimitMin: 10 },
+    { code: "SS2", gates: 10, timeLimitMin: 10 },
+    { code: "SS3", gates: 10, timeLimitMin: 10 },
+    { code: "SS4", gates: 10, timeLimitMin: 10 },
+    { code: "SS5", gates: 10, timeLimitMin: 10 },
+    { code: "SS6", gates: 10, timeLimitMin: 10 },
+    { code: "SS7", gates: 10, timeLimitMin: 10 },
+    { code: "SS8", gates: 10, timeLimitMin: 10 },
+    { code: "SS9", gates: 10, timeLimitMin: 10 },
+    { code: "SS10", gates: 10, timeLimitMin: 10 },
+  ],
+
+  // Live scoring & penalty settings (shared between index.html and rules.html)
+  rules: {
+    liveBanner: "LIVE EVENT SETTINGS · CLASSIC BS",
+    scoringFormatName: "Classic BS",
+    scoringFormatDesc:
+      "Highest total points wins. Penalty values below are deducted from stage points.",
+    penalties: [
+      { type: "POLE / MARKER", value: "-15 pts / tap" },
+      { type: "OUTRACK", value: "-5 pts / tap" },
+      { type: "ROLL OVER", value: "-10 pts / tap" },
+      { type: "STARTING BOX", value: "-20 pts / tap" },
+    ],
+    penaltyFootnote:
+      "Live values from Main Control. Changes to saved settings appear here automatically; already recorded penalty taps keep their saved values.",
+    howScoringWorks: [
+      "FINISH: position points minus the recorded penalty deductions. The stage score cannot be lower than 21 points.",
+      "DNF: fixed at 20 points.",
+      "DNS: 0 points.",
+      "Overall ranking: highest total points wins. Ties are decided by more FINISH results, then lower total raw time, then lower race number.",
+    ],
+    importantRules: [
+      "Jump Gate is recorded as DNF.",
+      "Penalty values apply consistently across all Special Stages (SS).",
+      "Drivers must complete check-in and vehicle scrutineering before Stage SS1 begins.",
+    ],
+  },
+};

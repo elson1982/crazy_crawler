@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 440" width="360" height="440" role="img" aria-label="Sample Payment QR Code">
+  <rect width="360" height="440" rx="20" fill="#ffffff"/>
+  <!-- Top Header Band -->
+  <path d="M0 20 C0 9 9 0 20 0 L340 0 C351 0 360 9 360 20 L360 72 L0 72 Z" fill="#f5b700"/>
+  <text x="180" y="34" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="18" font-weight="900" fill="#181205" letter-spacing="0.5">EVENT QR PAY</text>
+  <text x="180" y="56" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="700" fill="#3a2c08">DEMO PLACEHOLDER · REPLACE WITH YOUR QR</text>
+
+  <!-- QR Frame -->
+  <rect x="48" y="92" width="264" height="264" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
+
+  <!-- Finder Patterns (Top-Left, Top-Right, Bottom-Left) -->
+  <g fill="#0f172a">
+    <!-- Top-Left -->
+    <rect x="66" y="110" width="56" height="56" rx="6"/>
+    <rect x="74" y="118" width="40" height="40" rx="3" fill="#ffffff"/>
+    <rect x="82" y="126" width="24" height="24" rx="2" fill="#0f172a"/>
+
+    <!-- Top-Right -->
+    <rect x="238" y="110" width="56" height="56" rx="6"/>
+    <rect x="246" y="118" width="40" height="40" rx="3" fill="#ffffff"/>
+    <rect x="254" y="126" width="24" height="24" rx="2" fill="#0f172a"/>
+
+    <!-- Bottom-Left -->
+    <rect x="66" y="282" width="56" height="56" rx="6"/>
+    <rect x="74" y="290" width="40" height="40" rx="3" fill="#ffffff"/>
+    <rect x="82" y="298" width="24" height="24" rx="2" fill="#0f172a"/>
+
+    <!-- Decorative QR Data Modules -->
+    <rect x="134" y="110" width="12" height="12" rx="2"/>
+    <rect x="158" y="110" width="12" height="12" rx="2"/>
+    <rect x="182" y="110" width="24" height="12" rx="2"/>
+    <rect x="218" y="110" width="10" height="12" rx="2"/>
+
+    <rect x="134" y="134" width="24" height="12" rx="2"/>
+    <rect x="170" y="134" width="12" height="24" rx="2"/>
+    <rect x="194" y="134" width="34" height="12" rx="2"/>
+
+    <rect x="134" y="158" width="12" height="12" rx="2"/>
+    <rect x="158" y="158" width="12" height="12" rx="2"/>
+    <rect x="194" y="158" width="12" height="12" rx="2"/>
+    <rect x="218" y="158" width="12" height="12" rx="2"/>
+
+    <rect x="66" y="182" width="24" height="12" rx="2"/>
+    <rect x="102" y="182" width="12" height="24" rx="2"/>
+    <rect x="126" y="182" width="20" height="12" rx="2"/>
+    <rect x="218" y="182" width="24" height="12" rx="2"/>
+    <rect x="254" y="182" width="12" height="24" rx="2"/>
+    <rect x="278" y="182" width="16" height="12" rx="2"/>
+
+    <rect x="66" y="206" width="12" height="24" rx="2"/>
+    <rect x="90" y="218" width="24" height="12" rx="2"/>
+    <rect x="126" y="206" width="12" height="36" rx="2"/>
+    <rect x="226" y="206" width="12" height="24" rx="2"/>
+    <rect x="270" y="218" width="24" height="12" rx="2"/>
+
+    <rect x="66" y="246" width="36" height="12" rx="2"/>
+    <rect x="114" y="254" width="24" height="12" rx="2"/>
+    <rect x="150" y="254" width="12" height="12" rx="2"/>
+    <rect x="174" y="254" width="24" height="12" rx="2"/>
+    <rect x="210" y="254" width="12" height="24" rx="2"/>
+    <rect x="234" y="246" width="24" height="12" rx="2"/>
+    <rect x="270" y="246" width="24" height="12" rx="2"/>
+
+    <rect x="134" y="282" width="24" height="12" rx="2"/>
+    <rect x="170" y="282" width="12" height="24" rx="2"/>
+    <rect x="194" y="282" width="34" height="12" rx="2"/>
+    <rect x="242" y="282" width="16" height="12" rx="2"/>
+    <rect x="270" y="282" width="24" height="24" rx="2"/>
+
+    <rect x="134" y="306" width="12" height="32" rx="2"/>
+    <rect x="158" y="314" width="24" height="24" rx="2"/>
+    <rect x="194" y="306" width="12" height="12" rx="2"/>
+    <rect x="218" y="306" width="24" height="12" rx="2"/>
+    <rect x="254" y="314" width="12" height="24" rx="2"/>
+    <rect x="278" y="326" width="16" height="12" rx="2"/>
+    <rect x="194" y="326" width="48" height="12" rx="2"/>
+  </g>
+
+  <!-- Center Badge inside QR -->
+  <rect x="148" y="192" width="64" height="64" rx="12" fill="#0f172a"/>
+  <rect x="152" y="196" width="56" height="56" rx="9" fill="#ff8650"/>
+  <text x="180" y="220" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="900" fill="#201208">DEMO</text>
+  <text x="180" y="238" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="800" fill="#201208">QR</text>
+
+  <!-- Recipient Footer -->
+  <text x="180" y="384" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="15" font-weight="800" fill="#0f172a">BORNEO RC SAFARI ORGANISER</text>
+  <text x="180" y="405" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="12" font-weight="600" fill="#475569">Reference: Your Driver Name · RM50.00</text>
+</svg>
