@@ -1247,6 +1247,7 @@ label.fieldLabel {
 
 input[type="text"],
 input[type="tel"],
+input[type="password"],
 select,
 textarea {
   width: 100%;
@@ -1257,6 +1258,24 @@ textarea {
   border: 1px solid var(--line-strong);
   border-radius: 12px;
   font: 500 16px/1.35 system-ui, -apple-system, sans-serif;
+}
+
+.pwWrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.modalError {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--alert-bg);
+  color: var(--alert-ink);
+  border: 1px solid rgba(255, 134, 80, 0.35);
+  font-size: 13.5px;
+  font-weight: 600;
 }
 
 input::placeholder,

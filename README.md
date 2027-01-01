@@ -15,6 +15,14 @@ A zero-server, static RC crawler event registration page built to run locally an
 - `js/config.js` — Default fallback event configuration
 - `js/app.js` — Registration workflow, 15-per-page pagination, per-segment editors, and Local Excel storage
 
+## Edit Mode Access Control
+
+- Entering **`✎ Edit`** requires the organiser passcode (default: **`CRAZY2027`**).
+- Only a salted **SHA-256 hash** of the passcode is stored in `js/config.js` and `data/registrations.xlsx` (never the plain passcode).
+- After 5 wrong attempts, access is temporarily locked for 60 seconds.
+- Inside Edit Mode, click **`🔒 Access`** to change your passcode or enable **Hide `✎ Edit` button from public visitors** (you can still unlock anytime with `?admin=1` in the URL or `Ctrl+Shift+E`).
+- Click **`🔒 Lock`** to immediately end your organiser session.
+
 ## Saving to a Local Excel File (`.xlsx`)
 
 1. Open `index.html` in Chrome or Edge (via local server or your deployed GitHub Pages URL).

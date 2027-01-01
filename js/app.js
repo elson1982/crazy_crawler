@@ -10,9 +10,14 @@
   const MAX_RECEIPT_BYTES = 3 * 1024 * 1024; // 3 MB
   const MAX_ASSET_BYTES = 4 * 1024 * 1024; // 4 MB
   const ROSTER_PAGE_SIZE = 15;
+  const PASSCODE_SALT = "ccw-admin-v1:";
+  const MAX_FAILED_ATTEMPTS = 5;
+  const LOCKOUT_MS = 60 * 1000;
 
   const GLOBAL_KEYS = {
     overrides: "ccw-config-overrides",
+    sessionAuth: "ccw-admin-session-hash",
+    lockout: "ccw-admin-lockout",
   };
 
   const REG_HEADERS = [
@@ -59,12 +64,19 @@
   function loadLocalOverridesIntoCfg() {
     const ov = readJson(GLOBAL_KEYS.overrides, null);
     cfg = clone(baseCfg);
+    if (!cfg.access) {
+      cfg.access = {
+        passcodeHash: "6d0c8f703b273c3ed78e963ff905ea74cea8cb4d2735e7b69535e52821d8aa4b",
+        hideEditButton: false,
+      };
+    }
     if (!ov) return;
     if (ov.brand) cfg.brand = { ...cfg.brand, ...ov.brand };
     if (ov.event) cfg.event = { ...cfg.event, ...ov.event };
     if (ov.banner) cfg.event = { ...cfg.event, ...ov.banner };
     if (Array.isArray(ov.stages)) cfg.stages = ov.stages;
     if (ov.rules) cfg.rules = { ...cfg.rules, ...ov.rules };
+    if (ov.access) cfg.access = { ...cfg.access, ...ov.access };
   }
 
   loadLocalOverridesIntoCfg();
@@ -92,7 +104,9 @@
     excelSyncPill: $("excelSyncPill"),
     openExcelStorageBtn: $("openExcelStorageBtn"),
     saveExcelNowBtn: $("saveExcelNowBtn"),
+    openAccessModalBtn: $("openAccessModalBtn"),
     resetDefaultsBtn: $("resetDefaultsBtn"),
+    lockEditBtn: $("lockEditBtn"),
     doneEditingBtn: $("doneEditingBtn"),
 
     viewOverview: $("viewOverview"),
@@ -334,6 +348,334 @@
   }
 
   /* ============================================
+   * Edit Mode Access Control (SHA-256 + Lockout)
+   * ============================================ */
+
+  function sha256Fallback(ascii) {
+    const rightRotate = (value, amount) => (value >>> amount) | (value << (32 - amount));
+    const maxWord = Math.pow(2, 32);
+    const words = [];
+    const bytes = new TextEncoder().encode(ascii);
+    const bitLen = bytes.length * 8;
+    const hash = [
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    const k = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+
+    for (let i = 0; i < bytes.length; i++) {
+      words[i >> 2] |= bytes[i] << ((3 - (i % 4)) * 8);
+    }
+    words[bytes.length >> 2] |= 0x80 << ((3 - (bytes.length % 4)) * 8);
+    const totalWords = (((bytes.length + 8) >> 6) + 1) * 16;
+    while (words.length < totalWords - 2) words.push(0);
+    words.push(Math.floor(bitLen / maxWord));
+    words.push(bitLen >>> 0);
+
+    const w = new Array(64);
+    for (let j = 0; j < words.length; j += 16) {
+      let [a, b, c, d, e, f, g, h] = hash;
+      for (let i = 0; i < 64; i++) {
+        if (i < 16) {
+          w[i] = words[j + i] | 0;
+        } else {
+          const s0 = rightRotate(w[i - 15], 7) ^ rightRotate(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+          const s1 = rightRotate(w[i - 2], 17) ^ rightRotate(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+          w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+        }
+        const S1 = rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const temp1 = (h + S1 + ch + k[i] + w[i]) | 0;
+        const S0 = rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const temp2 = (S0 + maj) | 0;
+        h = g;
+        g = f;
+        f = e;
+        e = (d + temp1) | 0;
+        d = c;
+        c = b;
+        b = a;
+        a = (temp1 + temp2) | 0;
+      }
+      hash[0] = (hash[0] + a) | 0;
+      hash[1] = (hash[1] + b) | 0;
+      hash[2] = (hash[2] + c) | 0;
+      hash[3] = (hash[3] + d) | 0;
+      hash[4] = (hash[4] + e) | 0;
+      hash[5] = (hash[5] + f) | 0;
+      hash[6] = (hash[6] + g) | 0;
+      hash[7] = (hash[7] + h) | 0;
+    }
+    return hash.map((v) => (v >>> 0).toString(16).padStart(8, "0")).join("");
+  }
+
+  async function hashPasscode(plain) {
+    const input = PASSCODE_SALT + String(plain || "");
+    if (window.crypto && window.crypto.subtle) {
+      try {
+        const digest = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+        return Array.from(new Uint8Array(digest))
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+      } catch {
+        // fallback below
+      }
+    }
+    return sha256Fallback(input);
+  }
+
+  function getActivePasscodeHash() {
+    return (cfg.access && cfg.access.passcodeHash) || "";
+  }
+
+  function isAdminAuthorized() {
+    const expected = getActivePasscodeHash();
+    if (!expected) return true;
+    try {
+      return sessionStorage.getItem(GLOBAL_KEYS.sessionAuth) === expected;
+    } catch {
+      return false;
+    }
+  }
+
+  function markAdminAuthorized(hash) {
+    try {
+      sessionStorage.setItem(GLOBAL_KEYS.sessionAuth, hash);
+      sessionStorage.removeItem(GLOBAL_KEYS.lockout);
+    } catch {
+      // ignore
+    }
+  }
+
+  function clearAdminAuthorization() {
+    try {
+      sessionStorage.removeItem(GLOBAL_KEYS.sessionAuth);
+    } catch {
+      // ignore
+    }
+  }
+
+  function getLockoutState() {
+    try {
+      const raw = sessionStorage.getItem(GLOBAL_KEYS.lockout);
+      const st = raw ? JSON.parse(raw) : { failed: 0, lockedUntil: 0 };
+      if (st.lockedUntil && Date.now() >= st.lockedUntil) {
+        return { failed: 0, lockedUntil: 0 };
+      }
+      return st;
+    } catch {
+      return { failed: 0, lockedUntil: 0 };
+    }
+  }
+
+  function saveLockoutState(st) {
+    try {
+      sessionStorage.setItem(GLOBAL_KEYS.lockout, JSON.stringify(st));
+    } catch {
+      // ignore
+    }
+  }
+
+  function renderEditButtonVisibility() {
+    const hideBtn = Boolean(cfg.access && cfg.access.hideEditButton) && !state.editMode && !isAdminAuthorized();
+    el.editModeBtn.hidden = hideBtn;
+  }
+
+  function openUnlockModal() {
+    const lockSt = getLockoutState();
+    const lockedSec = lockSt.lockedUntil ? Math.ceil((lockSt.lockedUntil - Date.now()) / 1000) : 0;
+
+    openModal({
+      title: "🔒 Organiser Access Required",
+      saveLabel: "Unlock Edit Mode",
+      html: `
+        <p class="muted" style="margin-bottom:12px;">
+          Enter the organiser passcode to unlock Edit Mode, edit page segments, and manage registrations.
+        </p>
+        <form id="unlockForm" novalidate>
+          <div class="field" style="margin-bottom:6px;">
+            <label class="fieldLabel" for="unlockPassInput">Organiser passcode</label>
+            <div class="pwWrap">
+              <input id="unlockPassInput" type="password" autocomplete="current-password" placeholder="Enter passcode" required />
+              <button type="button" class="btn compact" id="togglePwVisBtn" aria-label="Show passcode">Show</button>
+            </div>
+          </div>
+          <p id="unlockErr" class="modalError" ${lockedSec > 0 ? "" : "hidden"}>
+            ${lockedSec > 0 ? `Too many failed attempts. Please wait ${lockedSec}s and try again.` : ""}
+          </p>
+        </form>
+      `,
+      onMount: (body) => {
+        const inp = body.querySelector("#unlockPassInput");
+        const toggleBtn = body.querySelector("#togglePwVisBtn");
+        const form = body.querySelector("#unlockForm");
+        toggleBtn.addEventListener("click", () => {
+          const showing = inp.type === "text";
+          inp.type = showing ? "password" : "text";
+          toggleBtn.textContent = showing ? "Show" : "Hide";
+          inp.focus();
+        });
+        form.addEventListener("submit", (e) => {
+          e.preventDefault();
+          el.saveModalBtn.click();
+        });
+        window.setTimeout(() => inp.focus(), 30);
+      },
+      onSave: async (body) => {
+        const errBox = body.querySelector("#unlockErr");
+        const inp = body.querySelector("#unlockPassInput");
+        const st = getLockoutState();
+        if (st.lockedUntil && Date.now() < st.lockedUntil) {
+          const secs = Math.ceil((st.lockedUntil - Date.now()) / 1000);
+          errBox.textContent = `Too many failed attempts. Please wait ${secs}s and try again.`;
+          errBox.hidden = false;
+          return;
+        }
+
+        const entered = inp.value;
+        if (!entered) {
+          errBox.textContent = "Please enter the organiser passcode.";
+          errBox.hidden = false;
+          inp.focus();
+          return;
+        }
+
+        const enteredHash = await hashPasscode(entered);
+        const expectedHash = getActivePasscodeHash();
+        if (enteredHash === expectedHash) {
+          markAdminAuthorized(expectedHash);
+          closeModal();
+          setEditMode(true);
+          showAlert("Edit Mode unlocked for this session.", { busy: true, autoClearMs: 2600 });
+          return;
+        }
+
+        const nextFailed = (st.failed || 0) + 1;
+        if (nextFailed >= MAX_FAILED_ATTEMPTS) {
+          saveLockoutState({ failed: nextFailed, lockedUntil: Date.now() + LOCKOUT_MS });
+          errBox.textContent = `Too many failed attempts. Locked for ${Math.round(LOCKOUT_MS / 1000)} seconds.`;
+        } else {
+          const rem = MAX_FAILED_ATTEMPTS - nextFailed;
+          saveLockoutState({ failed: nextFailed, lockedUntil: 0 });
+          errBox.textContent = `Incorrect passcode. ${rem} attempt${rem === 1 ? "" : "s"} remaining.`;
+        }
+        errBox.hidden = false;
+        inp.value = "";
+        inp.focus();
+      },
+    });
+  }
+
+  function openAccessSettingsModal() {
+    if (!isAdminAuthorized()) {
+      openUnlockModal();
+      return;
+    }
+
+    openModal({
+      title: "🔒 Edit Mode Access Control",
+      saveLabel: "Save access settings",
+      html: `
+        <p class="muted" style="margin-bottom:12px;">
+          Protect Edit Mode with your organiser passcode. Only the salted SHA-256 hash is stored in <code>data/registrations.xlsx</code> — never the plain passcode.
+        </p>
+
+        <div class="cardBox" style="background:var(--input-bg); margin-bottom:12px;">
+          <p class="eyebrow">CHANGE PASSCODE (OPTIONAL)</p>
+          <div class="field">
+            <label class="fieldLabel" for="accCurrentPw">Current passcode</label>
+            <input id="accCurrentPw" type="password" autocomplete="current-password" placeholder="Required only when changing passcode" />
+          </div>
+          <div class="grid2">
+            <div class="field">
+              <label class="fieldLabel" for="accNewPw">New passcode (min 4 chars)</label>
+              <input id="accNewPw" type="password" autocomplete="new-password" placeholder="New passcode" />
+            </div>
+            <div class="field">
+              <label class="fieldLabel" for="accConfirmPw">Confirm new passcode</label>
+              <input id="accConfirmPw" type="password" autocomplete="new-password" placeholder="Re-enter passcode" />
+            </div>
+          </div>
+        </div>
+
+        <label class="checkRow" style="margin-bottom:12px;">
+          <input id="accHideBtn" type="checkbox" ${cfg.access && cfg.access.hideEditButton ? "checked" : ""} />
+          <span>Hide <strong>✎ Edit</strong> button from public visitors (unlock anytime with <code>?admin=1</code> in URL or <code>Ctrl+Shift+E</code>)</span>
+        </label>
+
+        <p id="accErr" class="modalError" hidden></p>
+
+        <button type="button" class="btn full danger" id="accLockNowBtn" style="margin-top:12px;">
+          🔒 Lock Session &amp; Exit Edit Mode
+        </button>
+      `,
+      onMount: (body) => {
+        body.querySelector("#accLockNowBtn").addEventListener("click", () => {
+          closeModal();
+          lockAndExitEditMode();
+        });
+      },
+      onSave: async (body) => {
+        const errBox = body.querySelector("#accErr");
+        const curPw = body.querySelector("#accCurrentPw").value;
+        const newPw = body.querySelector("#accNewPw").value;
+        const confirmPw = body.querySelector("#accConfirmPw").value;
+        const hideEditButton = body.querySelector("#accHideBtn").checked;
+
+        let nextHash = getActivePasscodeHash();
+        if (newPw || confirmPw) {
+          if (!curPw) {
+            errBox.textContent = "Enter your current passcode to set a new passcode.";
+            errBox.hidden = false;
+            return;
+          }
+          const curHash = await hashPasscode(curPw);
+          if (curHash !== nextHash) {
+            errBox.textContent = "Current passcode is incorrect.";
+            errBox.hidden = false;
+            return;
+          }
+          if (newPw.length < 4) {
+            errBox.textContent = "New passcode must be at least 4 characters.";
+            errBox.hidden = false;
+            return;
+          }
+          if (newPw !== confirmPw) {
+            errBox.textContent = "New passcode and confirmation do not match.";
+            errBox.hidden = false;
+            return;
+          }
+          nextHash = await hashPasscode(newPw);
+          markAdminAuthorized(nextHash);
+        }
+
+        await saveSegmentConfig("access", {
+          passcodeHash: nextHash,
+          hideEditButton,
+        });
+        closeModal();
+      },
+    });
+  }
+
+  function lockAndExitEditMode() {
+    clearAdminAuthorization();
+    setEditMode(false);
+    renderEditButtonVisibility();
+    showAlert("Edit Mode locked. Passcode required to re-enter.", { busy: true, autoClearMs: 3000 });
+  }
+
+  /* ============================================
    * Local Excel (.xlsx) Workbook Build & Sync
    * ============================================ */
 
@@ -347,6 +689,7 @@
       event: cfg.event,
       stages: cfg.stages,
       rules: cfg.rules,
+      access: cfg.access,
     };
   }
 
@@ -402,6 +745,10 @@
       push("Rules · Important", `Rule ${idx + 1}`, item);
     });
 
+    const acc = cfg.access || {};
+    push("Access Control", "Passcode Protection", acc.passcodeHash ? "Enabled (SHA-256 hash stored)" : "Disabled");
+    push("Access Control", "Hide Edit Button For Public", Boolean(acc.hideEditButton));
+
     return rows;
   }
 
@@ -440,6 +787,7 @@
       ["event", JSON.stringify(segmentsPayload.event), nowIso],
       ["stages", JSON.stringify(segmentsPayload.stages), nowIso],
       ["rules", JSON.stringify(segmentsPayload.rules), nowIso],
+      ["access", JSON.stringify(segmentsPayload.access), nowIso],
     ];
 
     const readableSegmentRows = buildReadableSegmentRows(nowIso);
@@ -525,6 +873,7 @@
           else if (key === "banner") cfg.event = { ...cfg.event, ...val };
           else if (key === "stages" && Array.isArray(val)) cfg.stages = val;
           else if (key === "rules") cfg.rules = { ...cfg.rules, ...val };
+          else if (key === "access") cfg.access = { ...cfg.access, ...val };
           loadedConfigSegments++;
         } catch {
           // skip malformed JSON
@@ -750,6 +1099,7 @@
     else if (segmentKey === "event") cfg.event = { ...cfg.event, ...segmentData };
     else if (segmentKey === "stages") cfg.stages = segmentData;
     else if (segmentKey === "rules") cfg.rules = { ...cfg.rules, ...segmentData };
+    else if (segmentKey === "access") cfg.access = { ...cfg.access, ...segmentData };
 
     const savedLocally = persistLocalOverrides();
     renderAllContent();
@@ -982,6 +1332,7 @@
   function renderAllContent() {
     renderStaticBrandingAndRules();
     renderSyncBadges();
+    renderEditButtonVisibility();
     renderOverviewDynamic();
   }
 
@@ -1466,11 +1817,16 @@
    * ============================================ */
 
   function setEditMode(enabled) {
+    if (enabled && !isAdminAuthorized()) {
+      openUnlockModal();
+      return;
+    }
     state.editMode = enabled;
     document.body.classList.toggle("edit-mode", enabled);
     el.editorBar.hidden = !enabled;
     el.editModeBtn.classList.toggle("active", enabled);
     el.editModeBtn.textContent = enabled ? "✓ Done" : "✎ Edit";
+    renderEditButtonVisibility();
     if (enabled && state.view !== "overview") {
       if (!confirmLeaveFormIfNeeded()) {
         setEditMode(false);
@@ -2103,11 +2459,25 @@
    * ============================================ */
 
   function bindEvents() {
-    el.editModeBtn.addEventListener("click", () => setEditMode(!state.editMode));
+    el.editModeBtn.addEventListener("click", () => {
+      if (state.editMode) setEditMode(false);
+      else setEditMode(true);
+    });
     el.doneEditingBtn.addEventListener("click", () => setEditMode(false));
+    el.lockEditBtn.addEventListener("click", () => lockAndExitEditMode());
+    el.openAccessModalBtn.addEventListener("click", () => openAccessSettingsModal());
     el.openExcelStorageBtn.addEventListener("click", openExcelStorageModal);
     el.saveExcelNowBtn.addEventListener("click", () => saveToExcelNow());
     el.downloadRosterXlsxBtn.addEventListener("click", () => saveToExcelNow());
+
+    // Keyboard shortcut (Ctrl+Shift+E) to open Organiser Access even when Edit button is hidden
+    document.addEventListener("keydown", (e) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        if (state.editMode) setEditMode(false);
+        else setEditMode(true);
+      }
+    });
 
     el.resetDefaultsBtn.addEventListener("click", async () => {
       if (!window.confirm("Reset all edited segments back to config.js defaults?")) return;
@@ -2123,6 +2493,10 @@
 
     document.querySelectorAll("[data-edit-segment]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (!isAdminAuthorized()) {
+          openUnlockModal();
+          return;
+        }
         const seg = btn.dataset.editSegment;
         if (seg === "brand") openBrandEditor();
         else if (seg === "banner") openBannerEditor();
@@ -2330,5 +2704,15 @@
   // Initialize
   renderAllContent();
   bindEvents();
-  loadFromRepoExcel({ silent: true });
+  loadFromRepoExcel({ silent: true }).then(() => {
+    // Support ?admin=1 URL shortcut to prompt for Organiser Access even if Edit button is hidden
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("admin") === "1") {
+        setEditMode(true);
+      }
+    } catch {
+      // ignore
+    }
+  });
 })();

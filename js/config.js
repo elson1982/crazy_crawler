@@ -8,6 +8,13 @@ window.EVENT_CONFIG = {
   excelDataUrl: "data/registrations.xlsx",
   excelFileName: "registrations.xlsx",
 
+  // Edit Mode Access Control (salted SHA-256 hash — default passcode: "CRAZY2027")
+  // You can change your passcode anytime inside Edit Mode -> "🔒 Access".
+  access: {
+    passcodeHash: "6d0c8f703b273c3ed78e963ff905ea74cea8cb4d2735e7b69535e52821d8aa4b",
+    hideEditButton: false,
+  },
+
   brand: {
     title: "CRAZY CRAWLER",
     subtitle: "RC CRAWLER · REGISTRATION",
