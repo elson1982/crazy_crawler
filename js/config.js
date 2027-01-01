@@ -4,7 +4,12 @@
  * (default: data/registrations.xlsx) so the site works locally and deploys cleanly to GitHub Pages.
  */
 window.EVENT_CONFIG = {
-  // Paths to the published data files inside this GitHub repository (auto-loaded for all visitors).
+  // Live Multi-Device Cloud Backend (Google Apps Script Web App URL)
+  // Paste your deployed https://script.google.com/macros/s/.../exec URL here and push to GitHub
+  // so edits & registrations from ANY device sync immediately for everyone + auto-email Entry Passes via Gmail!
+  cloudApiUrl: "",
+
+  // Static fallback files inside this GitHub repository (used before cloudApiUrl is set).
   settingsDataUrl: "data/settings.json",
   excelDataUrl: "data/registrations.xlsx",
   excelFileName: "registrations.xlsx",

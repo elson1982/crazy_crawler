@@ -18,7 +18,7 @@
     overrides: "ccw-config-overrides",
     sessionAuth: "ccw-admin-session-hash",
     lockout: "ccw-admin-lockout",
-    githubSync: "ccw-github-sync",
+    cloudApiUrl: "ccw-cloud-api-url",
   };
 
   const REG_HEADERS = [
@@ -116,8 +116,7 @@
 
     editorBar: $("editorBar"),
     excelSyncPill: $("excelSyncPill"),
-    openGitHubSyncBtn: $("openGitHubSyncBtn"),
-    publishGitHubNowBtn: $("publishGitHubNowBtn"),
+    openCloudSyncBtn: $("openCloudSyncBtn"),
     openExcelStorageBtn: $("openExcelStorageBtn"),
     saveExcelNowBtn: $("saveExcelNowBtn"),
     openEmailSettingsBtn: $("openEmailSettingsBtn"),
@@ -241,12 +240,16 @@
     activeTicketEntry: null,
     selectedReceipt: null,
 
-    // Local Excel File System Access handle & GitHub Sync state
+    // Local Excel File System Access handle & Live Cloud Sync state
     excelFileHandle: null,
     excelFileName: cfg.excelFileName || "registrations.xlsx",
-    excelSource: "browser", // "linked_file" | "repo_xlsx" | "imported_xlsx" | "browser"
+    excelSource: "browser", // "cloud_live" | "linked_file" | "repo_xlsx" | "imported_xlsx" | "browser"
+    cloudConnected: false,
+    cloudRoster: null,
+    cloudActiveHolds: 0,
+    cloudSheetUrl: "https://docs.google.com/spreadsheets/d/1JRqI18WPzZdBV_lzPWSxIeYroawsfmO_UZebjvHtY2A/edit",
+    remoteHoldId: null,
     lastSavedAt: "",
-    lastPublishedAt: "",
     activeModalSave: null,
   };
 
@@ -335,11 +338,16 @@
     return hold;
   }
 
-  function clearHold() {
+  function clearHold(notifyCloud = false) {
+    const holdId = state.remoteHoldId;
+    state.remoteHoldId = null;
     localStorage.removeItem(storageKeys().hold);
     if (state.holdTimerId) {
       clearInterval(state.holdTimerId);
       state.holdTimerId = null;
+    }
+    if (notifyCloud && holdId && getCloudApiUrl()) {
+      cloudCall("releaseHold", { holdId }).catch(() => {});
     }
   }
 
@@ -460,14 +468,18 @@
     return (cfg.access && cfg.access.passcodeHash) || "";
   }
 
+  function getSessionAuthHash() {
+    try {
+      return sessionStorage.getItem(GLOBAL_KEYS.sessionAuth) || "";
+    } catch {
+      return "";
+    }
+  }
+
   function isAdminAuthorized() {
     const expected = getActivePasscodeHash();
     if (!expected) return true;
-    try {
-      return sessionStorage.getItem(GLOBAL_KEYS.sessionAuth) === expected;
-    } catch {
-      return false;
-    }
+    return getSessionAuthHash() === expected;
   }
 
   function markAdminAuthorized(hash) {
@@ -921,351 +933,167 @@
     });
   }
 
-  /* ============================================
-   * GitHub Repository Publishing (data/settings.json & data/registrations.xlsx)
-   * ============================================ */
-
-  function getGitHubSettings() {
-    const defaults = cfg.github || {
-      owner: "elson1982",
-      repo: "crazy_crawler",
-      branch: "main",
-      settingsPath: "data/settings.json",
-      excelPath: "data/registrations.xlsx",
-    };
-    const saved = readJson(GLOBAL_KEYS.githubSync, {});
-    return {
-      owner: (saved.owner || defaults.owner || "").trim(),
-      repo: (saved.repo || defaults.repo || "").trim(),
-      branch: (saved.branch || defaults.branch || "main").trim(),
-      settingsPath: (saved.settingsPath || defaults.settingsPath || "data/settings.json").trim(),
-      excelPath: (saved.excelPath || defaults.excelPath || "data/registrations.xlsx").trim(),
-      token: (saved.token || "").trim(),
-      autoPublish: saved.autoPublish !== undefined ? Boolean(saved.autoPublish) : true,
-    };
-  }
-
-  function saveGitHubSettings(next) {
-    writeJson(GLOBAL_KEYS.githubSync, next);
-    renderSyncBadges();
-  }
-
-  function uint8ToBase64(bytes) {
-    let binary = "";
-    const chunkSize = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
-      binary += String.fromCharCode.apply(null, sub);
+  function getCloudApiUrl() {
+    try {
+      const localUrl = (localStorage.getItem(GLOBAL_KEYS.cloudApiUrl) || "").trim();
+      if (localUrl) return localUrl;
+    } catch {
+      // ignore
     }
-    return btoa(binary);
+    return String(cfg.cloudApiUrl || baseCfg.cloudApiUrl || "").trim();
   }
 
-  function utf8ToBase64(str) {
-    return uint8ToBase64(new TextEncoder().encode(str));
-  }
-
-  function dataUrlToBase64AndExt(dataUrl) {
-    const match = String(dataUrl || "").match(/^data:([^;]+);base64,(.+)$/);
-    if (!match) return null;
-    const mime = match[1].toLowerCase();
-    let ext = "png";
-    if (mime.includes("jpeg") || mime.includes("jpg")) ext = "jpeg";
-    else if (mime.includes("webp")) ext = "webp";
-    else if (mime.includes("svg")) ext = "svg";
-    else if (mime.includes("gif")) ext = "gif";
-    return { base64: match[2], ext };
-  }
-
-  async function githubUpsertFile(gh, filePath, base64Content, message) {
-    const encodedPath = filePath
-      .split("/")
-      .map((seg) => encodeURIComponent(seg))
-      .join("/");
-    const url = `https://api.github.com/repos/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repo)}/contents/${encodedPath}`;
-    const headers = {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${gh.token}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-    };
-
-    // Fetch existing file SHA if present
-    let sha = undefined;
-    const getResp = await fetch(`${url}?ref=${encodeURIComponent(gh.branch)}`, { headers });
-    if (getResp.ok) {
-      const existing = await getResp.json();
-      sha = existing.sha;
-    } else if (getResp.status !== 404) {
-      const errData = await getResp.json().catch(() => ({}));
-      throw new Error(errData.message || `GitHub GET ${filePath} failed (HTTP ${getResp.status})`);
+  function setCloudApiUrl(url) {
+    try {
+      const clean = String(url || "").trim();
+      if (clean) localStorage.setItem(GLOBAL_KEYS.cloudApiUrl, clean);
+      else localStorage.removeItem(GLOBAL_KEYS.cloudApiUrl);
+    } catch {
+      // ignore
     }
+  }
 
-    const putResp = await fetch(url, {
-      method: "PUT",
-      headers: { ...headers, "Content-Type": "application/json" },
+  async function cloudCall(action, body = {}) {
+    const url = getCloudApiUrl();
+    if (!url) throw new Error("Live Cloud Sync URL is not configured.");
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({
-        message,
-        content: base64Content,
-        branch: gh.branch,
-        ...(sha ? { sha } : {}),
+        action,
+        event: cfg.event.id,
+        authHash: getSessionAuthHash(),
+        pageUrl: window.location.href.split("?")[0].split("#")[0],
+        ...body,
       }),
     });
-    if (!putResp.ok) {
-      const errData = await putResp.json().catch(() => ({}));
-      throw new Error(errData.message || `GitHub PUT ${filePath} failed (HTTP ${putResp.status})`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    if (!data || data.ok === false) {
+      throw new Error((data && data.error) || "Live sync request failed.");
     }
-    return putResp.json();
+    return data;
   }
 
-  async function publishToGitHub({ commitMessage = "Update event settings and registrations", silent = false } = {}) {
-    if (!state.editMode || !isAdminAuthorized()) {
-      openUnlockModal();
-      showAlert("Publishing to GitHub is only allowed in Edit Mode.");
-      return false;
-    }
-    const gh = getGitHubSettings();
-    if (!gh.owner || !gh.repo || !gh.token) {
-      openGitHubSyncModal();
-      showAlert("Add your GitHub Personal Access Token in ☁ GitHub Sync to publish files to GitHub.");
-      return false;
+  function applyConfigObjectToCfg(remoteCfg) {
+    if (!remoteCfg || typeof remoteCfg !== "object") return;
+    if (remoteCfg.brand) cfg.brand = { ...cfg.brand, ...remoteCfg.brand };
+    if (remoteCfg.event) cfg.event = { ...cfg.event, ...remoteCfg.event };
+    if (remoteCfg.banner) cfg.event = { ...cfg.event, ...remoteCfg.banner };
+    if (Array.isArray(remoteCfg.stages)) cfg.stages = remoteCfg.stages;
+    if (remoteCfg.rules) cfg.rules = { ...cfg.rules, ...remoteCfg.rules };
+    if (remoteCfg.access) cfg.access = { ...cfg.access, ...remoteCfg.access };
+    if (remoteCfg.email) cfg.email = { ...cfg.email, ...remoteCfg.email };
+  }
+
+  async function syncFromCloud({ silent = true } = {}) {
+    const url = getCloudApiUrl();
+    if (!url) {
+      state.cloudConnected = false;
+      state.cloudRoster = null;
+      state.cloudActiveHolds = 0;
+      return loadFromRepoExcel({ silent });
     }
 
+    if (!silent) showAlert("Syncing live data across devices…", { busy: true });
     try {
-      showAlert(`Publishing ${gh.settingsPath} & ${gh.excelPath} to GitHub (${gh.owner}/${gh.repo})…`, { busy: true });
-
-      // Upload any inline base64 images (logo, banner, payment QR) cleanly to assets/ on GitHub
-      if (cfg.brand.badgeUrl && cfg.brand.badgeUrl.startsWith("data:")) {
-        const parsed = dataUrlToBase64AndExt(cfg.brand.badgeUrl);
-        if (parsed) {
-          const assetPath = `assets/logo-custom.${parsed.ext}`;
-          await githubUpsertFile(gh, assetPath, parsed.base64, "Update brand logo asset");
-          cfg.brand.badgeUrl = `${assetPath}?v=${Date.now()}`;
-        }
+      const data = await cloudCall("view");
+      if (data.config && Object.keys(data.config).length > 0) {
+        applyConfigObjectToCfg(data.config);
+        localStorage.removeItem(GLOBAL_KEYS.overrides);
       }
-      if (cfg.event.bannerUrl && cfg.event.bannerUrl.startsWith("data:")) {
-        const parsed = dataUrlToBase64AndExt(cfg.event.bannerUrl);
-        if (parsed) {
-          const assetPath = `assets/banner-custom.${parsed.ext}`;
-          await githubUpsertFile(gh, assetPath, parsed.base64, "Update hero banner asset");
-          cfg.event.bannerUrl = `${assetPath}?v=${Date.now()}`;
-        }
-      }
-      if (cfg.event.paymentQrUrl && cfg.event.paymentQrUrl.startsWith("data:")) {
-        const parsed = dataUrlToBase64AndExt(cfg.event.paymentQrUrl);
-        if (parsed) {
-          const assetPath = `assets/qr-custom.${parsed.ext}`;
-          await githubUpsertFile(gh, assetPath, parsed.base64, "Update payment QR asset");
-          cfg.event.paymentQrUrl = `${assetPath}?v=${Date.now()}`;
-        }
-      }
-
-      const nowIso = new Date().toISOString();
-      const settingsObj = {
-        ...getAllEditableSegmentsPayload(),
-        updatedAt: nowIso,
-      };
-      const settingsJson = JSON.stringify(settingsObj, null, 2) + "\n";
-
-      // 1. Publish data/settings.json
-      await githubUpsertFile(gh, gh.settingsPath, utf8ToBase64(settingsJson), `${commitMessage} (settings.json)`);
-
-      // 2. Publish data/registrations.xlsx
-      const xlsxBytes = buildCurrentWorkbookBytes();
-      await githubUpsertFile(gh, gh.excelPath, uint8ToBase64(xlsxBytes), `${commitMessage} (registrations.xlsx)`);
-
-      // Keep local storage timestamp synced with GitHub
-      writeJson(GLOBAL_KEYS.overrides, settingsObj);
-      state.lastPublishedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      state.cloudConnected = true;
+      state.excelSource = "cloud_live";
+      state.cloudRoster = Array.isArray(data.roster) ? data.roster : [];
+      state.cloudActiveHolds = Number(data.activeHolds) || 0;
+      if (data.sheetUrl) state.cloudSheetUrl = data.sheetUrl;
+      state.lastSavedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       renderAllContent();
-
       if (!silent) {
-        showAlert(
-          `Published ${gh.settingsPath} & ${gh.excelPath} to GitHub! Public visitors will see updates within ~30–60 seconds.`,
-          { busy: true, autoClearMs: 5500 }
-        );
+        showAlert(`Live Sync connected (${state.cloudRoster.length} registered).`, {
+          busy: true,
+          autoClearMs: 3000,
+        });
       }
-      return true;
+      return { connected: true, count: state.cloudRoster.length };
     } catch (err) {
-      showAlert(`GitHub publish failed: ${err.message}`);
-      return false;
+      state.cloudConnected = false;
+      renderSyncBadges();
+      if (!silent) showAlert(`Live Sync failed: ${err.message}`);
+      return { connected: false, error: err.message };
     }
   }
 
-  function downloadSettingsJson() {
-    if (!state.editMode || !isAdminAuthorized()) {
-      openUnlockModal();
-      return;
-    }
-    const obj = {
-      ...getAllEditableSegmentsPayload(),
-      updatedAt: new Date().toISOString(),
-    };
-    const blob = new Blob([JSON.stringify(obj, null, 2) + "\n"], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "settings.json";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showAlert("Downloaded settings.json (place in data/settings.json and push to GitHub).", {
-      busy: true,
-      autoClearMs: 3500,
-    });
-  }
-
-  function openGitHubSyncModal() {
+  function openCloudSyncModal() {
     if (!isAdminAuthorized()) {
       openUnlockModal();
       return;
     }
-    const gh = getGitHubSettings();
+    const currentUrl = getCloudApiUrl();
     openModal({
-      title: "☁ GitHub Sync (Publish to All Visitors)",
-      saveLabel: "Save & Publish Now",
+      title: "⚡ Live Multi-Device Sync (Google Apps Script)",
+      saveLabel: "Save & Connect Live Sync",
       html: `
         <p class="muted" style="margin-bottom:12px;">
-          Publish your edited segments (<code>${escapeHtml(gh.settingsPath)}</code>) and Excel registrations (<code>${escapeHtml(gh.excelPath)}</code>) straight to your GitHub repo so every visitor sees your latest changes automatically.
+          Connect your free <strong>Google Apps Script Web App URL</strong> (<code>backend/Code.gs</code>) so edits made by any organiser on any device and registrations submitted by drivers on any phone immediately reflect for everyone — plus free automatic Entry Pass emails via Gmail!
         </p>
 
-        <div class="grid2">
-          <div class="field">
-            <label class="fieldLabel" for="ghOwner">GitHub username / owner</label>
-            <input id="ghOwner" type="text" value="${escapeHtml(gh.owner)}" placeholder="elson1982" />
-          </div>
-          <div class="field">
-            <label class="fieldLabel" for="ghRepo">Repository name</label>
-            <input id="ghRepo" type="text" value="${escapeHtml(gh.repo)}" placeholder="crazy_crawler" />
-          </div>
-        </div>
-
-        <div class="grid2">
-          <div class="field">
-            <label class="fieldLabel" for="ghBranch">Branch</label>
-            <input id="ghBranch" type="text" value="${escapeHtml(gh.branch)}" placeholder="main" />
-          </div>
-          <div class="field">
-            <label class="fieldLabel" for="ghSettingsPath">Settings file path</label>
-            <input id="ghSettingsPath" type="text" value="${escapeHtml(gh.settingsPath)}" placeholder="data/settings.json" />
-          </div>
-        </div>
-
         <div class="field">
-          <label class="fieldLabel" for="ghExcelPath">Excel file path in repo</label>
-          <input id="ghExcelPath" type="text" value="${escapeHtml(gh.excelPath)}" placeholder="data/registrations.xlsx" />
+          <label class="fieldLabel" for="cloudUrlInput">Google Apps Script Web App URL (ends with /exec)</label>
+          <input id="cloudUrlInput" type="text" value="${escapeHtml(currentUrl)}" placeholder="https://script.google.com/macros/s/.../exec" />
         </div>
-
-        <div class="field">
-          <label class="fieldLabel" for="ghToken">GitHub Fine-Grained Personal Access Token (saved only in this browser)</label>
-          <div class="pwWrap">
-            <input id="ghToken" type="password" value="${escapeHtml(gh.token)}" placeholder="github_pat_..." autocomplete="off" />
-            <button type="button" class="btn compact" id="toggleGhTokenBtn">Show</button>
-          </div>
-        </div>
-
-        <label class="checkRow" style="margin-bottom:12px;">
-          <input id="ghAutoPub" type="checkbox" ${gh.autoPublish ? "checked" : ""} />
-          <span>Auto-publish <code>settings.json</code> &amp; <code>registrations.xlsx</code> to GitHub whenever I save a segment or update the roster</span>
-        </label>
 
         <div class="editorBarActions" style="margin-bottom:10px;">
-          <button type="button" class="btn mini" id="testGhConnBtn">Test Connection</button>
-          <button type="button" class="btn mini" id="downloadSettingsOnlyBtn">↓ Download settings.json</button>
-          ${gh.token ? `<button type="button" class="btn mini danger" id="clearGhTokenBtn">Disconnect token</button>` : ""}
+          <a class="btn mini" href="${escapeHtml(state.cloudSheetUrl)}" target="_blank" rel="noopener noreferrer">Open Google Sheet ↗</a>
+          <button type="button" class="btn mini" id="pushAllCloudBtn">↑ Push all segments to Cloud</button>
+          ${currentUrl ? `<button type="button" class="btn mini danger" id="clearCloudUrlBtn">Disconnect</button>` : ""}
         </div>
 
-        <p id="ghTestMsg" class="modalError" hidden></p>
-
         <div class="setupStepsBox">
-          <strong style="color:var(--ink);">How to get a safe token (1 minute):</strong>
+          <strong style="color:var(--ink);">3-Step Setup (Makes ALL Devices Sync Automatically):</strong>
           <ol>
-            <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub Fine-Grained Tokens ↗</a>.</li>
-            <li>Under <strong>Repository access</strong>, choose <em>Only select repositories</em> → select <code>${escapeHtml(gh.owner)}/${escapeHtml(gh.repo)}</code>.</li>
-            <li>Under <strong>Repository permissions → Contents</strong>, choose <strong>Read and write</strong>, click <strong>Generate token</strong>, and paste it above. (Your token stays strictly in your own browser — never uploaded to GitHub.)</li>
+            <li>Open your <a href="${escapeHtml(state.cloudSheetUrl)}" target="_blank" rel="noopener noreferrer">CRAZY CRAWLER - Registration Sheet ↗</a> → <strong>Extensions → Apps Script</strong>.</li>
+            <li>Paste <code>backend/Code.gs</code>, click <strong>Deploy → New deployment → Web app</strong> (<em>Execute as: Me</em>, <em>Who has access: Anyone</em>), authorize Sheets/Drive/Gmail, and copy the <code>/exec</code> URL.</li>
+            <li>Paste the <code>/exec</code> URL above to test now — and send/paste that same URL into <code>cloudApiUrl</code> in <code>js/config.js</code> (pushed to GitHub once) so <strong>every visitor &amp; every device</strong> connects automatically!</li>
           </ol>
         </div>
       `,
       onMount: (body) => {
-        const tokenInp = body.querySelector("#ghToken");
-        const toggleBtn = body.querySelector("#toggleGhTokenBtn");
-        const msgBox = body.querySelector("#ghTestMsg");
-
-        toggleBtn.addEventListener("click", () => {
-          const showing = tokenInp.type === "text";
-          tokenInp.type = showing ? "password" : "text";
-          toggleBtn.textContent = showing ? "Show" : "Hide";
-        });
-
-        body.querySelector("#downloadSettingsOnlyBtn").addEventListener("click", () => downloadSettingsJson());
-
-        const clearBtn = body.querySelector("#clearGhTokenBtn");
+        const urlInp = body.querySelector("#cloudUrlInput");
+        const clearBtn = body.querySelector("#clearCloudUrlBtn");
         if (clearBtn) {
-          clearBtn.addEventListener("click", () => {
-            tokenInp.value = "";
-            saveGitHubSettings({ ...getGitHubSettings(), token: "" });
-            msgBox.textContent = "Disconnected GitHub token from this browser.";
-            msgBox.style.background = "var(--alert-info-bg)";
-            msgBox.style.color = "var(--hold-ink)";
-            msgBox.hidden = false;
+          clearBtn.addEventListener("click", async () => {
+            urlInp.value = "";
+            setCloudApiUrl("");
+            await syncFromCloud({ silent: true });
+            closeModal();
+            showAlert("Disconnected Live Sync (reverted to local/repo files).", { busy: true, autoClearMs: 3000 });
           });
         }
-
-        body.querySelector("#testGhConnBtn").addEventListener("click", async () => {
-          const owner = body.querySelector("#ghOwner").value.trim();
-          const repo = body.querySelector("#ghRepo").value.trim();
-          const token = tokenInp.value.trim();
-          if (!owner || !repo || !token) {
-            msgBox.textContent = "Enter owner, repo name, and token first.";
-            msgBox.hidden = false;
+        body.querySelector("#pushAllCloudBtn").addEventListener("click", async () => {
+          const val = urlInp.value.trim();
+          if (!val) {
+            showAlert("Enter your /exec Web App URL first.");
             return;
           }
-          msgBox.textContent = "Testing GitHub access…";
-          msgBox.style.background = "var(--alert-info-bg)";
-          msgBox.style.color = "var(--hold-ink)";
-          msgBox.hidden = false;
+          setCloudApiUrl(val);
           try {
-            const resp = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
-              headers: {
-                Accept: "application/vnd.github+json",
-                Authorization: `Bearer ${token}`,
-              },
-            });
-            const data = await resp.json();
-            if (!resp.ok) throw new Error(data.message || `HTTP ${resp.status}`);
-            const canPush = data.permissions && data.permissions.push;
-            msgBox.textContent = canPush
-              ? `✓ Connected to ${data.full_name} with write access!`
-              : `Connected to ${data.full_name}, but token appears read-only (grant Contents: Read and write).`;
-            msgBox.style.background = canPush ? "var(--live-bg)" : "var(--alert-bg)";
-            msgBox.style.color = canPush ? "var(--live-ink)" : "var(--alert-ink)";
+            showAlert("Pushing all segments to Google Sheet…", { busy: true });
+            const res = await cloudCall("saveAllConfig", { segments: getAllEditableSegmentsPayload() });
+            if (res.config) applyConfigObjectToCfg(res.config);
+            await syncFromCloud({ silent: true });
+            closeModal();
+            showAlert("All editable segments pushed to Live Cloud Sync!", { busy: true, autoClearMs: 3600 });
           } catch (err) {
-            msgBox.textContent = `Connection failed: ${err.message}`;
-            msgBox.style.background = "var(--alert-bg)";
-            msgBox.style.color = "var(--alert-ink)";
+            showAlert(`Push failed: ${err.message}`);
           }
         });
       },
       onSave: async (body) => {
-        const next = {
-          owner: body.querySelector("#ghOwner").value.trim() || "elson1982",
-          repo: body.querySelector("#ghRepo").value.trim() || "crazy_crawler",
-          branch: body.querySelector("#ghBranch").value.trim() || "main",
-          settingsPath: body.querySelector("#ghSettingsPath").value.trim() || "data/settings.json",
-          excelPath: body.querySelector("#ghExcelPath").value.trim() || "data/registrations.xlsx",
-          token: body.querySelector("#ghToken").value.trim(),
-          autoPublish: body.querySelector("#ghAutoPub").checked,
-        };
-        saveGitHubSettings(next);
-        if (next.token) {
-          const ok = await publishToGitHub({ commitMessage: "Publish event settings & registrations" });
-          if (ok) closeModal();
-        } else {
-          closeModal();
-          showAlert("GitHub repository settings saved (add a token anytime to enable 1-click publishing).", {
-            busy: true,
-            autoClearMs: 3500,
-          });
-        }
+        const val = body.querySelector("#cloudUrlInput").value.trim();
+        setCloudApiUrl(val);
+        const res = await syncFromCloud({ silent: false });
+        if (res.connected || !val) closeModal();
       },
     });
   }
@@ -1356,12 +1184,12 @@
     return rows;
   }
 
-  function buildCurrentWorkbookBytes() {
+  function buildCurrentWorkbookBytes(customEntriesList) {
     if (!window.ExcelStore) {
       throw new Error("ExcelStore engine failed to load.");
     }
     const nowIso = new Date().toISOString();
-    const entries = Object.values(getStoredEntries()).sort(
+    const entries = (Array.isArray(customEntriesList) ? customEntriesList : Object.values(getStoredEntries())).sort(
       (a, b) => (a.raceNumber || 0) - (b.raceNumber || 0)
     );
 
@@ -1427,14 +1255,28 @@
     }
   }
 
-  function downloadExcelWorkbook(customFileName) {
+  async function fetchEntriesForExcelExport() {
+    if (getCloudApiUrl()) {
+      try {
+        showAlert("Fetching latest live registrations for Excel export…", { busy: true });
+        const res = await cloudCall("adminList");
+        if (Array.isArray(res.entries)) return res.entries;
+      } catch (err) {
+        showAlert(`Using cached entries (cloud fetch failed: ${err.message})`);
+      }
+    }
+    return null;
+  }
+
+  async function downloadExcelWorkbook(customFileName) {
     if (!state.editMode || !isAdminAuthorized()) {
       openUnlockModal();
       showAlert("Exporting the registration Excel file is only allowed in Edit Mode.");
       return false;
     }
     try {
-      const bytes = buildCurrentWorkbookBytes();
+      const cloudEntries = await fetchEntriesForExcelExport();
+      const bytes = buildCurrentWorkbookBytes(cloudEntries);
       const blob = new Blob([bytes], {
         type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       });
@@ -1448,7 +1290,7 @@
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       state.lastSavedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       renderSyncBadges();
-      showAlert(`Downloaded ${a.download} (3 sheets: Registrations, Segments, Config).`, {
+      showAlert(`Exported ${a.download} (3 sheets: Registrations, Segments, Config).`, {
         busy: true,
         autoClearMs: 3500,
       });
@@ -1466,7 +1308,20 @@
       return false;
     }
     if (state.excelFileHandle) {
-      return writeToLinkedExcelFile({ silent: false });
+      const cloudEntries = await fetchEntriesForExcelExport();
+      try {
+        const bytes = buildCurrentWorkbookBytes(cloudEntries);
+        const writable = await state.excelFileHandle.createWritable();
+        await writable.write(bytes);
+        await writable.close();
+        state.lastSavedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        renderSyncBadges();
+        showAlert(`Saved live data to ${state.excelFileName}!`, { busy: true, autoClearMs: 3000 });
+        return true;
+      } catch (err) {
+        showAlert(`Could not save to ${state.excelFileName}: ${err.message}`);
+        return false;
+      }
     }
     return downloadExcelWorkbook();
   }
@@ -1763,14 +1618,36 @@
       await writeToLinkedExcelFile({ silent: true });
     }
 
-    const gh = getGitHubSettings();
-    if (gh.token && gh.autoPublish) {
-      await publishToGitHub({ commitMessage: `Update ${segmentKey} segment` });
-      return true;
+    if (getCloudApiUrl()) {
+      showAlert("Saving segment to Live Sync (all devices)…", { busy: true });
+      try {
+        const dataToSave =
+          segmentKey === "banner"
+            ? { bannerUrl: cfg.event.bannerUrl, bannerAlt: cfg.event.bannerAlt }
+            : segmentKey === "stages"
+            ? cfg.stages
+            : cfg[segmentKey];
+        const res = await cloudCall("saveConfig", { segment: segmentKey, data: dataToSave });
+        if (res.config) {
+          applyConfigObjectToCfg(res.config);
+          localStorage.removeItem(GLOBAL_KEYS.overrides);
+          renderAllContent();
+        }
+        state.lastSavedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        renderSyncBadges();
+        showAlert("Saved! All other devices will see this update immediately.", {
+          busy: true,
+          autoClearMs: 3600,
+        });
+        return true;
+      } catch (err) {
+        showAlert(`Saved locally, but Live Sync failed: ${err.message}`);
+        return false;
+      }
     }
 
     if (state.excelFileHandle) {
-      showAlert(`Saved to ${state.excelFileName}! Click '↑ Publish to GitHub' so all visitors see your changes.`, {
+      showAlert(`Saved to ${state.excelFileName}! Connect ⚡ Live Sync so all devices see edits immediately.`, {
         busy: true,
         autoClearMs: 4200,
       });
@@ -1778,9 +1655,9 @@
     }
 
     if (!savedLocally) {
-      showAlert("Updated for this session — click '↑ Publish to GitHub' or '↓ Save .xlsx' to save your changes.");
+      showAlert("Updated for this session — connect ⚡ Live Sync or click '↓ Export .xlsx'.");
     } else {
-      showAlert("Saved locally! Click '↑ Publish to GitHub' (in Edit Mode) so other visitors see this edit.", {
+      showAlert("Saved locally! Connect ⚡ Live Sync (in Edit Mode) so edits reflect on every device.", {
         busy: true,
         autoClearMs: 4500,
       });
@@ -1793,6 +1670,9 @@
    * ============================================ */
 
   function getCombinedRoster() {
+    if (state.cloudConnected && Array.isArray(state.cloudRoster)) {
+      return state.cloudRoster;
+    }
     const base = (cfg.initialRoster || []).map((item) => ({
       number: item.number,
       name: item.name,
@@ -1816,8 +1696,13 @@
 
   function getCapacityStats() {
     const roster = getCombinedRoster();
-    const hold = getActiveLocalHold();
-    const heldExtra = hold && hold.mode === "new" ? 1 : 0;
+    let heldExtra = 0;
+    if (state.cloudConnected) {
+      heldExtra = state.cloudActiveHolds;
+    } else {
+      const hold = getActiveLocalHold();
+      heldExtra = hold && hold.mode === "new" ? 1 : 0;
+    }
     const maxSlots = Math.max(1, Number(cfg.event.maxSlots) || 60);
     const taken = roster.length + heldExtra;
     const available = Math.max(0, maxSlots - taken);
@@ -1829,40 +1714,31 @@
    * ============================================ */
 
   function renderSyncBadges() {
-    const gh = getGitHubSettings();
-    const savedNote = state.lastPublishedAt
-      ? ` · Published ${state.lastPublishedAt}`
-      : state.lastSavedAt
-      ? ` · Saved ${state.lastSavedAt}`
-      : "";
-    if (gh.token) {
-      el.excelSyncPill.textContent = `GitHub connected (${gh.owner}/${gh.repo})${savedNote}`;
+    const savedNote = state.lastSavedAt ? ` · Synced ${state.lastSavedAt}` : "";
+    if (state.cloudConnected) {
+      el.excelSyncPill.textContent = `Live Multi-Device Sync ON${savedNote}`;
       el.excelSyncPill.className = "syncPill connected";
-    } else if (state.excelFileHandle) {
-      el.excelSyncPill.textContent = `Auto-save: ${state.excelFileName}${savedNote}`;
-      el.excelSyncPill.className = "syncPill connected";
-    } else if (state.excelSource === "repo_xlsx") {
-      el.excelSyncPill.textContent = `Repo files loaded · Connect GitHub to publish`;
-      el.excelSyncPill.className = "syncPill connected";
-    } else if (state.excelSource === "imported_xlsx") {
-      el.excelSyncPill.textContent = `Imported ${state.excelFileName}${savedNote}`;
-      el.excelSyncPill.className = "syncPill connected";
-    } else {
-      el.excelSyncPill.textContent = `Connect GitHub Sync to publish edits`;
+      el.rosterSourcePill.textContent = `Live multi-device sync · All devices`;
+      el.rosterSourcePill.className = "syncPill connected";
+    } else if (getCloudApiUrl()) {
+      el.excelSyncPill.textContent = `Live Sync offline · Tap Reload`;
       el.excelSyncPill.className = "syncPill";
-    }
-
-    if (state.excelFileHandle) {
+      el.rosterSourcePill.textContent = `Live Sync unreachable · Tap Reload`;
+      el.rosterSourcePill.className = "syncPill";
+    } else if (state.excelFileHandle) {
+      el.excelSyncPill.textContent = `Local Excel: ${state.excelFileName}${savedNote}`;
+      el.excelSyncPill.className = "syncPill connected";
       el.rosterSourcePill.textContent = `Excel linked · ${state.excelFileName}`;
       el.rosterSourcePill.className = "syncPill connected";
     } else if (state.excelSource === "repo_xlsx") {
-      el.rosterSourcePill.textContent = `GitHub Excel · ${cfg.excelDataUrl}`;
-      el.rosterSourcePill.className = "syncPill connected";
-    } else if (state.excelSource === "imported_xlsx") {
-      el.rosterSourcePill.textContent = `Excel workbook · ${state.excelFileName}`;
-      el.rosterSourcePill.className = "syncPill connected";
+      el.excelSyncPill.textContent = `Static repo mode · Connect ⚡ Live Sync`;
+      el.excelSyncPill.className = "syncPill";
+      el.rosterSourcePill.textContent = `Static workbook · ${cfg.excelDataUrl}`;
+      el.rosterSourcePill.className = "syncPill";
     } else {
-      el.rosterSourcePill.textContent = `Local Excel storage (${state.excelFileName})`;
+      el.excelSyncPill.textContent = `Connect ⚡ Live Sync for multi-device`;
+      el.excelSyncPill.className = "syncPill";
+      el.rosterSourcePill.textContent = `Local preview (${state.excelFileName})`;
       el.rosterSourcePill.className = "syncPill";
     }
   }
@@ -1957,7 +1833,7 @@
 
     const savedCode = getSavedPassCode();
     const entries = getStoredEntries();
-    el.openSavedBtn.hidden = !(savedCode && entries[savedCode]);
+    el.openSavedBtn.hidden = !(savedCode && (entries[savedCode] || state.cloudConnected));
 
     el.rosterSection.hidden = !cfg.event.showRoster;
     el.rosterHeading.textContent = `Registered ${unitCap()} (${roster.length})`;
@@ -2110,16 +1986,16 @@
     if (state.view === "register") {
       const ok = window.confirm("Leave registration? Unsent details will be lost.");
       if (!ok) return false;
-      clearHold();
+      clearHold(true);
       state.editingCode = null;
       renderOverviewDynamic();
     }
     return true;
   }
 
-  function startHoldCountdown(mode, editCode = null) {
+  function startHoldCountdown(mode, editCode = null, customExpiresAt = null) {
     const durationMs = (Number(cfg.event.holdMinutes) || 30) * 60 * 1000;
-    const expiresAt = Date.now() + durationMs;
+    const expiresAt = customExpiresAt || Date.now() + durationMs;
     writeJson(storageKeys().hold, { expiresAt, mode, editCode });
     state.holdExpired = false;
 
@@ -2269,7 +2145,7 @@
     }
   }
 
-  function resetFormForNewRegistration() {
+  async function resetFormForNewRegistration() {
     el.entryForm.reset();
     state.editingCode = null;
     state.selectedReceipt = null;
@@ -2277,7 +2153,24 @@
     el.filePreviewName.textContent = "";
     el.submitRegBtn.textContent = "Submit registration";
     updatePaymentUI();
-    startHoldCountdown("new");
+
+    let remoteExpiresAt = null;
+    if (getCloudApiUrl()) {
+      try {
+        showAlert("Reserving your slot…", { busy: true });
+        const res = await cloudCall("reserve", {
+          maxSlots: cfg.event.maxSlots,
+          holdMinutes: cfg.event.holdMinutes,
+        });
+        state.remoteHoldId = res.holdId || null;
+        remoteExpiresAt = res.expiresAt || null;
+      } catch (err) {
+        showAlert(err.message);
+        return;
+      }
+    }
+
+    startHoldCountdown("new", null, remoteExpiresAt);
     setStep(1);
     setView("register");
   }
@@ -2382,6 +2275,55 @@
         ? `${formatMoney(cfg.event.feeAmount)} due at check-in`
         : "Free entry";
 
+    // Live Multi-Device Cloud Backend submission (saves to Sheet + Drive + emails Entry Pass via Gmail!)
+    if (getCloudApiUrl()) {
+      try {
+        showAlert(`Saving registration & emailing entry pass to ${identity.email}…`, { busy: true });
+        el.submitRegBtn.disabled = true;
+        const res = await cloudCall("submit", {
+          holdId: state.remoteHoldId,
+          sendEmail: true,
+          entry: {
+            code: state.editingCode || undefined,
+            name: identity.name,
+            members: identity.members,
+            phone: identity.phone,
+            email: identity.email,
+            paymentMethod: method,
+            paymentStatus,
+            receipt: method === "QR" && state.selectedReceipt && state.selectedReceipt.dataUrl ? state.selectedReceipt : null,
+          },
+        });
+        if (Array.isArray(res.roster)) {
+          state.cloudRoster = res.roster;
+          state.cloudConnected = true;
+          state.excelSource = "cloud_live";
+        }
+        const savedEntry = res.entry;
+        saveStoredEntry(savedEntry);
+        clearHold(false);
+        state.editingCode = null;
+        renderTicketFromEntry(savedEntry);
+        if (savedEntry.emailDelivery && savedEntry.emailDelivery.sent) {
+          showAlert(`Registration saved & entry pass emailed to ${savedEntry.email}!`, {
+            busy: true,
+            autoClearMs: 5500,
+          });
+        } else {
+          showAlert(`Registration saved! Use '✉ Email pass' below if you did not receive the email.`, {
+            busy: true,
+            autoClearMs: 5000,
+          });
+        }
+        return;
+      } catch (err) {
+        showAlert(`Registration failed: ${err.message}`);
+        return;
+      } finally {
+        el.submitRegBtn.disabled = false;
+      }
+    }
+
     const entries = getStoredEntries();
     const existing = state.editingCode ? entries[state.editingCode] : null;
     const nextRaceNumber = existing ? existing.raceNumber : computeNextRaceNumber(entries);
@@ -2454,16 +2396,29 @@
    * Entry Pass Lookup & Ticket View
    * ============================================ */
 
-  function lookupAndOpenTicket(code) {
+  async function lookupAndOpenTicket(code) {
     const cleanCode = String(code || "").trim().toUpperCase();
     if (!cleanCode) {
       showAlert("Please enter your private pass code.");
       return;
     }
+    if (getCloudApiUrl()) {
+      try {
+        showAlert("Looking up your entry pass…", { busy: true });
+        const res = await cloudCall("track", { code: cleanCode });
+        saveStoredEntry(res.entry);
+        renderTicketFromEntry(res.entry);
+        showAlert("");
+        return;
+      } catch (err) {
+        showAlert(err.message);
+        return;
+      }
+    }
     const entries = getStoredEntries();
     const entry = entries[cleanCode];
     if (!entry) {
-      showAlert("Pass code not found in the loaded Excel records. Please check the code and try again.");
+      showAlert("Pass code not found. Please check the code and try again.");
       return;
     }
     renderTicketFromEntry(entry);
@@ -2532,14 +2487,16 @@
     if (entry.email) {
       el.ticketEmailBanner.hidden = false;
       const d = entry.emailDelivery;
-      const hasAutoProvider = cfg.email && (cfg.email.provider === "emailjs" || cfg.email.provider === "webhook");
-      if (d && d.sent && (d.mode === "emailjs" || d.mode === "webhook")) {
+      const hasAutoProvider =
+        Boolean(getCloudApiUrl()) ||
+        (cfg.email && (cfg.email.provider === "emailjs" || cfg.email.provider === "webhook"));
+      if (d && d.sent && (d.mode === "gmail" || d.mode === "emailjs" || d.mode === "webhook")) {
         el.ticketEmailBanner.className = "emailStatusBanner noPrint";
         el.ticketEmailStatusText.textContent = `✓ Entry pass emailed to ${entry.email}`;
         el.resendEmailBtn.textContent = "↻ Resend email";
       } else if (d && d.error) {
         el.ticketEmailBanner.className = "emailStatusBanner pending noPrint";
-        el.ticketEmailStatusText.textContent = `Auto-email failed for ${entry.email} — send manually`;
+        el.ticketEmailStatusText.textContent = `Auto-email failed for ${entry.email} — retry or send manually`;
         el.resendEmailBtn.textContent = "✉ Email pass";
       } else if (hasAutoProvider) {
         el.ticketEmailBanner.className = "emailStatusBanner pending noPrint";
@@ -2981,19 +2938,32 @@
   }
 
   function openRosterManager() {
+    const isCloud = Boolean(getCloudApiUrl());
     openModal({
-      title: "Manage Registered Drivers (Excel)",
+      title: isCloud ? "Manage Live Registered Drivers (All Devices)" : "Manage Registered Drivers (Local Excel)",
       hideFooterSave: true,
       html: `<p class="muted">Loading registered drivers…</p>`,
-      onMount: (body) => {
-        const renderManager = () => {
-          const localMap = getStoredEntries();
-          const entries = Object.values(localMap).sort((a, b) => (a.raceNumber || 0) - (b.raceNumber || 0));
+      onMount: async (body) => {
+        const renderManager = async () => {
+          let entries = [];
+          if (isCloud) {
+            try {
+              const res = await cloudCall("adminList");
+              entries = (res.entries || []).sort((a, b) => (a.raceNumber || 0) - (b.raceNumber || 0));
+              if (res.sheetUrl) state.cloudSheetUrl = res.sheetUrl;
+            } catch (err) {
+              body.innerHTML = `<p class="muted">Could not load live registrations: ${escapeHtml(err.message)}</p>`;
+              return;
+            }
+          } else {
+            const localMap = getStoredEntries();
+            entries = Object.values(localMap).sort((a, b) => (a.raceNumber || 0) - (b.raceNumber || 0));
+          }
 
           const topActionsHtml = `
             <div class="editorBarActions" style="margin-bottom:12px;">
-              <button type="button" class="btn mini" id="mgrSaveExcelBtn">↓ Save Excel (.xlsx)</button>
-              <button type="button" class="btn mini" id="mgrImportExcelBtn">↑ Load .xlsx</button>
+              <button type="button" class="btn mini" id="mgrSaveExcelBtn">↓ Export Excel (.xlsx)</button>
+              ${isCloud ? `<a class="btn mini" href="${escapeHtml(state.cloudSheetUrl)}" target="_blank" rel="noopener noreferrer">Open Google Sheet ↗</a>` : `<button type="button" class="btn mini" id="mgrImportExcelBtn">↑ Load .xlsx</button>`}
               ${entries.length ? `<button type="button" class="btn mini danger" id="clearLocalEntriesBtn">Clear all entries</button>` : ""}
             </div>
           `;
@@ -3001,12 +2971,13 @@
           const cardsHtml = entries.length
             ? entries
                 .map((e) => {
-                  const receiptLink =
-                    e.receipt && e.receipt.dataUrl
-                      ? `<a href="${escapeHtml(e.receipt.dataUrl)}" download="${escapeHtml(e.receipt.name || "receipt")}">Download receipt (${escapeHtml(e.receipt.name || "file")})</a>`
-                      : e.receiptName
-                      ? `<span class="muted">Receipt: ${escapeHtml(e.receiptName)}</span>`
-                      : "";
+                  const receiptLink = e.receiptUrl
+                    ? `<a href="${escapeHtml(e.receiptUrl)}" target="_blank" rel="noopener noreferrer">View receipt (${escapeHtml(e.receiptName || "file")}) ↗</a>`
+                    : e.receipt && e.receipt.dataUrl
+                    ? `<a href="${escapeHtml(e.receipt.dataUrl)}" download="${escapeHtml(e.receipt.name || "receipt")}">Download receipt (${escapeHtml(e.receipt.name || "file")})</a>`
+                    : e.receiptName
+                    ? `<span class="muted">Receipt: ${escapeHtml(e.receiptName)}</span>`
+                    : "";
                   return `
                   <div class="adminEntryCard" data-code="${escapeHtml(e.code)}">
                     <div class="adminEntryTop">
@@ -3044,35 +3015,46 @@
               </div>
               <input id="addDrvEmail" type="email" placeholder="driver@example.com (optional)" />
               <button type="button" class="go" id="addManualDrvBtn" style="margin-top:10px; min-height:42px;">
-                + Add to Roster
+                + Add to ${isCloud ? "Live Roster" : "Roster"}
               </button>
             </div>
             <div>${cardsHtml}</div>
           `;
 
           body.querySelector("#mgrSaveExcelBtn").addEventListener("click", () => saveToExcelNow());
-          body.querySelector("#mgrImportExcelBtn").addEventListener("click", async () => {
-            const ok = await openExistingLocalExcelFile();
-            if (ok) renderManager();
-          });
+          const impBtn = body.querySelector("#mgrImportExcelBtn");
+          if (impBtn) {
+            impBtn.addEventListener("click", async () => {
+              const ok = await openExistingLocalExcelFile();
+              if (ok) await renderManager();
+            });
+          }
 
           const clearBtn = body.querySelector("#clearLocalEntriesBtn");
           if (clearBtn) {
             clearBtn.addEventListener("click", async () => {
               if (!window.confirm("Clear all registered driver entries?")) return;
+              if (isCloud) {
+                try {
+                  showAlert("Clearing entries in cloud…", { busy: true });
+                  const res = await cloudCall("adminClearEntries");
+                  state.cloudRoster = res.roster || [];
+                  renderOverviewDynamic();
+                  showAlert("All entries cleared across all devices.", { busy: true, autoClearMs: 2800 });
+                  await renderManager();
+                } catch (err) {
+                  showAlert(err.message);
+                }
+                return;
+              }
               const keys = storageKeys();
               localStorage.removeItem(keys.entries);
               localStorage.removeItem(keys.savedCode);
               clearHold();
               renderOverviewDynamic();
               if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: true });
-              const gh = getGitHubSettings();
-              if (gh.token && gh.autoPublish) {
-                await publishToGitHub({ commitMessage: "Clear registration entries" });
-              } else {
-                showAlert("Cleared registered entries.", { busy: true, autoClearMs: 2500 });
-              }
-              renderManager();
+              showAlert("Cleared registered entries.", { busy: true, autoClearMs: 2500 });
+              await renderManager();
             });
           }
 
@@ -3084,6 +3066,19 @@
             const phone = phoneInp.value.trim() || "-";
             const email = emailInp ? emailInp.value.trim().toLowerCase() : "";
             if (!name) return;
+            if (isCloud) {
+              try {
+                showAlert("Adding driver to Live Roster…", { busy: true });
+                const res = await cloudCall("adminAddEntry", { name, phone, email });
+                if (Array.isArray(res.roster)) state.cloudRoster = res.roster;
+                renderOverviewDynamic();
+                showAlert(`Added ${name} to Live Roster!`, { busy: true, autoClearMs: 2800 });
+                await renderManager();
+              } catch (err) {
+                showAlert(err.message);
+              }
+              return;
+            }
             const currentMap = getStoredEntries();
             saveStoredEntry({
               code: generatePassCode(),
@@ -3102,11 +3097,7 @@
             });
             renderOverviewDynamic();
             if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: true });
-            const gh = getGitHubSettings();
-            if (gh.token && gh.autoPublish) {
-              await publishToGitHub({ commitMessage: `Add driver ${name}` });
-            }
-            renderManager();
+            await renderManager();
           });
 
           body.querySelectorAll(".saveEntryBtn").forEach((btn) => {
@@ -3114,6 +3105,18 @@
               const card = btn.closest(".adminEntryCard");
               const code = card.dataset.code;
               const status = card.querySelector(".entryStatusSelect").value;
+              if (isCloud) {
+                try {
+                  showAlert("Updating status…", { busy: true });
+                  const res = await cloudCall("adminUpdateEntry", { code, status });
+                  if (Array.isArray(res.roster)) state.cloudRoster = res.roster;
+                  renderOverviewDynamic();
+                  showAlert("Status updated across all devices!", { busy: true, autoClearMs: 2500 });
+                } catch (err) {
+                  showAlert(err.message);
+                }
+                return;
+              }
               const currentMap = getStoredEntries();
               if (currentMap[code]) {
                 currentMap[code].status = status;
@@ -3122,12 +3125,7 @@
                 saveStoredEntry(currentMap[code]);
                 renderOverviewDynamic();
                 if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: true });
-                const gh = getGitHubSettings();
-                if (gh.token && gh.autoPublish) {
-                  await publishToGitHub({ commitMessage: `Update status for ${currentMap[code].name}` });
-                } else {
-                  showAlert("Entry status updated.", { busy: true, autoClearMs: 2000 });
-                }
+                showAlert("Entry status updated.", { busy: true, autoClearMs: 2000 });
               }
             });
           });
@@ -3137,19 +3135,28 @@
               const card = btn.closest(".adminEntryCard");
               const code = card.dataset.code;
               if (!window.confirm(`Delete registration ${code}?`)) return;
+              if (isCloud) {
+                try {
+                  showAlert("Deleting entry…", { busy: true });
+                  const res = await cloudCall("adminDeleteEntry", { code });
+                  if (Array.isArray(res.roster)) state.cloudRoster = res.roster;
+                  renderOverviewDynamic();
+                  showAlert("Entry deleted.", { busy: true, autoClearMs: 2500 });
+                  await renderManager();
+                } catch (err) {
+                  showAlert(err.message);
+                }
+                return;
+              }
               deleteLocalEntry(code);
               renderOverviewDynamic();
               if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: true });
-              const gh = getGitHubSettings();
-              if (gh.token && gh.autoPublish) {
-                await publishToGitHub({ commitMessage: `Remove entry ${code}` });
-              }
-              renderManager();
+              await renderManager();
             });
           });
         };
 
-        renderManager();
+        await renderManager();
       },
     });
   }
@@ -3182,13 +3189,10 @@
               ↑ Open Existing Excel (.xlsx) from Local Drive
             </button>
             <button type="button" class="btn full" id="downloadExcelBtn">
-              ↓ Download Excel Workbook (${escapeHtml(state.excelFileName)})
-            </button>
-            <button type="button" class="btn full" id="downloadSettingsJsonBtn">
-              ↓ Download Settings File (settings.json)
+              ↓ Export Excel Workbook (${escapeHtml(state.excelFileName)})
             </button>
             <button type="button" class="btn full" id="reloadRepoExcelBtn">
-              ↻ Reload GitHub Files (settings.json &amp; registrations.xlsx)
+              ↻ Reload Live Data
             </button>
           </div>
         </div>
@@ -3217,11 +3221,8 @@
         body.querySelector("#downloadExcelBtn").addEventListener("click", () => {
           downloadExcelWorkbook();
         });
-        body.querySelector("#downloadSettingsJsonBtn").addEventListener("click", () => {
-          downloadSettingsJson();
-        });
         body.querySelector("#reloadRepoExcelBtn").addEventListener("click", async () => {
-          await loadFromRepoExcel({ silent: false });
+          await syncFromCloud({ silent: false });
           closeModal();
         });
       },
@@ -3239,10 +3240,7 @@
     });
     el.doneEditingBtn.addEventListener("click", () => setEditMode(false));
     el.lockEditBtn.addEventListener("click", () => lockAndExitEditMode());
-    el.openGitHubSyncBtn.addEventListener("click", () => openGitHubSyncModal());
-    el.publishGitHubNowBtn.addEventListener("click", () =>
-      publishToGitHub({ commitMessage: "Publish event settings & registrations from Edit Mode" })
-    );
+    el.openCloudSyncBtn.addEventListener("click", () => openCloudSyncModal());
     el.openEmailSettingsBtn.addEventListener("click", () => openEmailSettingsModal());
     el.openAccessModalBtn.addEventListener("click", () => openAccessSettingsModal());
     el.openExcelStorageBtn.addEventListener("click", openExcelStorageModal);
@@ -3287,6 +3285,10 @@
     });
 
     el.refreshRosterBtn.addEventListener("click", async () => {
+      if (getCloudApiUrl()) {
+        await syncFromCloud({ silent: false });
+        return;
+      }
       if (state.excelFileHandle) {
         try {
           const file = await state.excelFileHandle.getFile();
@@ -3447,6 +3449,23 @@
     el.resendEmailBtn.addEventListener("click", async () => {
       const entry = state.activeTicketEntry || getStoredEntries()[state.activeTicketCode];
       if (!entry || !entry.email) return;
+      if (getCloudApiUrl()) {
+        showAlert(`Sending entry pass email to ${entry.email} via Gmail…`, { busy: true });
+        el.resendEmailBtn.disabled = true;
+        try {
+          const res = await cloudCall("resendEmail", { code: entry.code });
+          entry.emailDelivery = res.emailDelivery || { sent: true, mode: "gmail", sentAt: Date.now() };
+          saveStoredEntry(entry);
+          renderTicketFromEntry(entry);
+          showAlert(`Entry pass emailed to ${entry.email}!`, { busy: true, autoClearMs: 4000 });
+        } catch (err) {
+          showAlert(`Auto-email failed (${err.message}). Opening email app instead…`);
+          openMailtoForEntry(entry);
+        } finally {
+          el.resendEmailBtn.disabled = false;
+        }
+        return;
+      }
       const emCfg = cfg.email || {};
       if (emCfg.provider === "emailjs" || emCfg.provider === "webhook") {
         showAlert(`Sending entry pass email to ${entry.email}…`, { busy: true });
@@ -3482,6 +3501,18 @@
     el.confirmAttendanceBtn.addEventListener("click", async () => {
       const code = state.activeTicketCode;
       if (!code) return;
+      if (getCloudApiUrl()) {
+        try {
+          showAlert("Confirming attendance…", { busy: true });
+          const res = await cloudCall("checkin", { code });
+          saveStoredEntry(res.entry);
+          renderTicketFromEntry(res.entry);
+          showAlert("Attendance confirmed across all devices!", { busy: true, autoClearMs: 4000 });
+        } catch (err) {
+          showAlert(err.message);
+        }
+        return;
+      }
       const entries = getStoredEntries();
       const entry = entries[code];
       if (!entry) return;
@@ -3500,20 +3531,23 @@
       }
     });
 
-    el.refreshStatusBtn.addEventListener("click", () => {
+    el.refreshStatusBtn.addEventListener("click", async () => {
       if (!state.activeTicketCode) return;
-      lookupAndOpenTicket(state.activeTicketCode);
+      await lookupAndOpenTicket(state.activeTicketCode);
       showAlert("Status is up to date.", { busy: true, autoClearMs: 2500 });
     });
 
     el.printPassBtn.addEventListener("click", () => window.print());
-    el.ticketBackEventBtn.addEventListener("click", () => setView("overview"));
+    el.ticketBackEventBtn.addEventListener("click", () => {
+      setView("overview");
+      if (getCloudApiUrl()) syncFromCloud({ silent: true });
+    });
   }
 
   // Initialize
   renderAllContent();
   bindEvents();
-  loadFromRepoExcel({ silent: true }).then(() => {
+  syncFromCloud({ silent: true }).then(() => {
     // Support ?admin=1 URL shortcut to prompt for Organiser Access even if Edit button is hidden
     try {
       const params = new URLSearchParams(window.location.search);

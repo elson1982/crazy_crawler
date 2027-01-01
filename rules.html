@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#141416" />
     <title>Event Rules — CRAZY CRAWLER</title>
     <link rel="icon" href="assets/logo.jpeg" />
-    <link rel="stylesheet" href="css/style.css?v=14" />
+    <link rel="stylesheet" href="css/style.css?v=15" />
   </head>
   <body class="racepage">
     <div id="race">
@@ -77,8 +77,8 @@
       </main>
     </div>
 
-    <script src="js/excel-store.js?v=14"></script>
-    <script src="js/config.js?v=14"></script>
+    <script src="js/excel-store.js?v=15"></script>
+    <script src="js/config.js?v=15"></script>
     <script>
       (async function () {
         const baseCfg = window.EVENT_CONFIG;
@@ -87,21 +87,41 @@
         let cfg = JSON.parse(JSON.stringify(baseCfg));
         let remoteUpdatedAt = 0;
 
-        // 1. Load published settings from data/settings.json (primary GitHub settings file)
+        // 0. Live multi-device cloud backend (Google Apps Script) if configured
         try {
-          if (cfg.settingsDataUrl) {
-            const resp = await fetch(cfg.settingsDataUrl + "?t=" + Date.now());
-            if (resp.ok) {
-              const data = await resp.json();
-              remoteUpdatedAt = Date.parse(data.updatedAt || "") || 0;
-              if (data.brand) cfg.brand = { ...cfg.brand, ...data.brand };
-              if (data.event) cfg.event = { ...cfg.event, ...data.event };
-              if (data.banner) cfg.event = { ...cfg.event, ...data.banner };
-              if (Array.isArray(data.stages)) cfg.stages = data.stages;
-              if (data.rules) cfg.rules = { ...cfg.rules, ...data.rules };
+          const cloudSaved = localStorage.getItem("ccw-cloud-api-url") || "";
+          const cloudUrl = (cloudSaved || cfg.cloudApiUrl || "").trim();
+          if (cloudUrl) {
+            const resp = await fetch(cloudUrl + (cloudUrl.includes("?") ? "&" : "?") + "action=view");
+            const data = await resp.json();
+            if (data && data.ok && data.config) {
+              remoteUpdatedAt = Date.parse(data.syncedAt || "") || Date.now();
+              if (data.config.brand) cfg.brand = { ...cfg.brand, ...data.config.brand };
+              if (data.config.event) cfg.event = { ...cfg.event, ...data.config.event };
+              if (data.config.banner) cfg.event = { ...cfg.event, ...data.config.banner };
+              if (Array.isArray(data.config.stages)) cfg.stages = data.config.stages;
+              if (data.config.rules) cfg.rules = { ...cfg.rules, ...data.config.rules };
             }
           }
         } catch {}
+
+        // 1. Load published settings from data/settings.json if cloud not connected
+        if (!remoteUpdatedAt) {
+          try {
+            if (cfg.settingsDataUrl) {
+              const resp = await fetch(cfg.settingsDataUrl + "?t=" + Date.now());
+              if (resp.ok) {
+                const data = await resp.json();
+                remoteUpdatedAt = Date.parse(data.updatedAt || "") || 0;
+                if (data.brand) cfg.brand = { ...cfg.brand, ...data.brand };
+                if (data.event) cfg.event = { ...cfg.event, ...data.event };
+                if (data.banner) cfg.event = { ...cfg.event, ...data.banner };
+                if (Array.isArray(data.stages)) cfg.stages = data.stages;
+                if (data.rules) cfg.rules = { ...cfg.rules, ...data.rules };
+              }
+            }
+          } catch {}
+        }
 
         // 2. Fallback to data/registrations.xlsx Config tab if settings.json wasn't loaded
         if (!remoteUpdatedAt) {
