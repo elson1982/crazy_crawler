@@ -19,8 +19,9 @@
   --orange-hover: #ffe047;
   --orange-ink: #161306;
   --brand-red: #e52229;
+  --brand-red-bright: #ff4d53;
   --link: #ffd94a;
-  --eyebrow: #f7ce16;
+  --eyebrow: #ff5258;
   --step-active: #ffe047;
   --slash: #f7ce16;
   --slash-shadow: #e52229;
@@ -41,7 +42,7 @@
   --rules-line: #38342b;
   --rules-accent: #f7ce16;
   --rules-muted: #c6c2b7;
-  --rules-penalty: #ffe066;
+  --rules-penalty: #ff5c61;
   --rules-live-bg: #0f291c;
   --rules-live-line: #236647;
   --rules-live-ink: #9bf5c4;
@@ -119,7 +120,8 @@ body.racepage {
   top: 0;
   z-index: 20;
   background: var(--header-bg);
-  border-bottom: 1px solid #35322a;
+  border-bottom: 2px solid transparent;
+  border-image: linear-gradient(90deg, #e52229 0%, #f7ce16 65%, #35322a 100%) 1;
   padding: 9px 12px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content;
@@ -594,7 +596,7 @@ body.edit-mode .editableBlock {
   width: 40px;
   height: 40px;
   border-radius: 9px;
-  border: 1px solid #464133;
+  border: 1.5px solid var(--brand-red);
   background: #1a1a1a;
   object-fit: cover;
   flex-shrink: 0;
@@ -703,7 +705,7 @@ p {
   object-fit: contain;
   background: #121214;
   border-radius: 16px;
-  border: 1px solid #35322a;
+  border: 1.5px solid rgba(229, 34, 41, 0.5);
   margin: 0 0 14px;
   display: block;
 }
@@ -722,8 +724,12 @@ p {
   box-shadow: none;
 }
 
+.eventCard {
+  border-top: 3px solid var(--brand-red);
+}
+
 .ticket {
-  border-top: 4px solid var(--orange);
+  border-top: 4px solid var(--brand-red);
 }
 
 /* Status Pill */
@@ -834,13 +840,13 @@ progress::-webkit-progress-bar {
 }
 
 progress::-webkit-progress-value {
-  background: var(--orange);
+  background: linear-gradient(90deg, #e52229 0%, #f7ce16 100%);
   border-radius: 10px;
   transition: width 0.25s ease;
 }
 
 progress::-moz-progress-bar {
-  background: var(--orange);
+  background: linear-gradient(90deg, #e52229 0%, #f7ce16 100%);
   border-radius: 10px;
 }
 
@@ -906,10 +912,11 @@ button:disabled {
   min-height: 52px;
   padding: 12px 16px;
   border: none;
+  border-bottom: 3px solid var(--brand-red);
   border-radius: 12px;
   background: var(--orange);
   color: var(--orange-ink);
-  font: 700 16px/1.2 system-ui, -apple-system, sans-serif;
+  font: 800 16px/1.2 system-ui, -apple-system, sans-serif;
 }
 
 .go:hover:not(:disabled) {
@@ -971,7 +978,7 @@ button:disabled {
 }
 
 .raceNum {
-  color: var(--orange);
+  color: var(--brand-red-bright);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   min-width: 44px;
@@ -1072,6 +1079,7 @@ button:disabled {
 .ruleCard {
   background: linear-gradient(160deg, #1f1f24, #141417);
   border: 1px solid #312e26;
+  border-left: 3px solid var(--brand-red);
   border-radius: 12px;
   padding: 13px 14px;
   margin-bottom: 10px;
@@ -1208,7 +1216,7 @@ button:disabled {
 
 .stepTab.active {
   color: var(--step-active);
-  border-bottom-color: var(--orange);
+  border-bottom-color: var(--brand-red);
 }
 
 .stepTab.active .stepNum {
