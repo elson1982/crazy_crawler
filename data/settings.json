@@ -1,0 +1,133 @@
+{
+  "brand": {
+    "title": "CRAZY CRAWLER",
+    "subtitle": "RC CRAWLER · REGISTRATION",
+    "badgeUrl": "assets/logo.jpeg"
+  },
+  "banner": {
+    "bannerUrl": "assets/image.jpeg",
+    "bannerAlt": "Khai Thomas RC Garage event banner"
+  },
+  "event": {
+    "id": "BORNEO-RC-SAFARI-2027",
+    "title": "BORNEO RC SAFARI",
+    "dateText": "30–31 Jan 2027",
+    "venue": "Kiulu, Sabah",
+    "deadlineText": "28 Jan 2027, 12:00 pm",
+    "status": "open",
+    "bannerUrl": "assets/image.jpeg",
+    "bannerAlt": "Khai Thomas RC Garage event banner",
+    "teamSize": 1,
+    "maxSlots": 60,
+    "holdMinutes": 30,
+    "currency": "RM",
+    "feeAmount": 50,
+    "paymentMode": "Both",
+    "paymentQrUrl": "assets/demo-qr.svg",
+    "paymentRecipient": "CRAZY CRAWLER ORGANISER",
+    "showRoster": true,
+    "nextStartNumber": 101,
+    "eventPdfUrl": ""
+  },
+  "stages": [
+    {
+      "code": "SS1",
+      "gates": 10,
+      "timeLimitMin": 10
+    },
+    {
+      "code": "SS2",
+      "gates": 10,
+      "timeLimitMin": 10
+    },
+    {
+      "code": "SS3",
+      "gates": 10,
+      "timeLimitMin": 10
+    },
+    {
+      "code": "SS4",
+      "gates": 10,
+      "timeLimitMin": 10
+    },
+    {
+      "code": "SS5",
+      "gates": 10,
+      "timeLimitMin": 10
+    },
+    {
+      "code": "SS6",
+      "gates": 10,
+      "timeLimitMin": 10
+    },
+    {
+      "code": "SS7",
+      "gates": 10,
+      "timeLimitMin": 10
+    },
+    {
+      "code": "SS8",
+      "gates": 10,
+      "timeLimitMin": 10
+    },
+    {
+      "code": "SS9",
+      "gates": 10,
+      "timeLimitMin": 10
+    },
+    {
+      "code": "SS10",
+      "gates": 10,
+      "timeLimitMin": 10
+    }
+  ],
+  "rules": {
+    "liveBanner": "LIVE EVENT SETTINGS · CLASSIC BS",
+    "scoringFormatName": "Classic BS",
+    "scoringFormatDesc": "Highest total points wins. Penalty values below are deducted from stage points.",
+    "penalties": [
+      {
+        "type": "POLE / MARKER",
+        "value": "-15 pts / tap"
+      },
+      {
+        "type": "OUTRACK",
+        "value": "-5 pts / tap"
+      },
+      {
+        "type": "ROLL OVER",
+        "value": "-10 pts / tap"
+      },
+      {
+        "type": "STARTING BOX",
+        "value": "-20 pts / tap"
+      }
+    ],
+    "penaltyFootnote": "Live values from Main Control. Changes to saved settings appear here automatically; already recorded penalty taps keep their saved values.",
+    "howScoringWorks": [
+      "FINISH: position points minus the recorded penalty deductions. The stage score cannot be lower than 21 points.",
+      "DNF: fixed at 20 points.",
+      "DNS: 0 points.",
+      "Overall ranking: highest total points wins. Ties are decided by more FINISH results, then lower total raw time, then lower race number."
+    ],
+    "importantRules": [
+      "Jump Gate is recorded as DNF.",
+      "Penalty values apply consistently across all Special Stages (SS).",
+      "Drivers must complete check-in and vehicle scrutineering before Stage SS1 begins."
+    ]
+  },
+  "access": {
+    "passcodeHash": "6d0c8f703b273c3ed78e963ff905ea74cea8cb4d2735e7b69535e52821d8aa4b",
+    "hideEditButton": false
+  },
+  "email": {
+    "provider": "none",
+    "fromName": "CRAZY CRAWLER",
+    "replyTo": "",
+    "emailjsServiceId": "",
+    "emailjsTemplateId": "",
+    "emailjsPublicKey": "",
+    "webhookUrl": ""
+  },
+  "updatedAt": "2027-01-01T05:16:27.407Z"
+}

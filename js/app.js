@@ -18,6 +18,7 @@
     overrides: "ccw-config-overrides",
     sessionAuth: "ccw-admin-session-hash",
     lockout: "ccw-admin-lockout",
+    githubSync: "ccw-github-sync",
   };
 
   const REG_HEADERS = [
@@ -115,6 +116,8 @@
 
     editorBar: $("editorBar"),
     excelSyncPill: $("excelSyncPill"),
+    openGitHubSyncBtn: $("openGitHubSyncBtn"),
+    publishGitHubNowBtn: $("publishGitHubNowBtn"),
     openExcelStorageBtn: $("openExcelStorageBtn"),
     saveExcelNowBtn: $("saveExcelNowBtn"),
     openEmailSettingsBtn: $("openEmailSettingsBtn"),
@@ -238,11 +241,12 @@
     activeTicketEntry: null,
     selectedReceipt: null,
 
-    // Local Excel File System Access handle & source info
+    // Local Excel File System Access handle & GitHub Sync state
     excelFileHandle: null,
     excelFileName: cfg.excelFileName || "registrations.xlsx",
     excelSource: "browser", // "linked_file" | "repo_xlsx" | "imported_xlsx" | "browser"
     lastSavedAt: "",
+    lastPublishedAt: "",
     activeModalSave: null,
   };
 
@@ -918,6 +922,355 @@
   }
 
   /* ============================================
+   * GitHub Repository Publishing (data/settings.json & data/registrations.xlsx)
+   * ============================================ */
+
+  function getGitHubSettings() {
+    const defaults = cfg.github || {
+      owner: "elson1982",
+      repo: "crazy_crawler",
+      branch: "main",
+      settingsPath: "data/settings.json",
+      excelPath: "data/registrations.xlsx",
+    };
+    const saved = readJson(GLOBAL_KEYS.githubSync, {});
+    return {
+      owner: (saved.owner || defaults.owner || "").trim(),
+      repo: (saved.repo || defaults.repo || "").trim(),
+      branch: (saved.branch || defaults.branch || "main").trim(),
+      settingsPath: (saved.settingsPath || defaults.settingsPath || "data/settings.json").trim(),
+      excelPath: (saved.excelPath || defaults.excelPath || "data/registrations.xlsx").trim(),
+      token: (saved.token || "").trim(),
+      autoPublish: saved.autoPublish !== undefined ? Boolean(saved.autoPublish) : true,
+    };
+  }
+
+  function saveGitHubSettings(next) {
+    writeJson(GLOBAL_KEYS.githubSync, next);
+    renderSyncBadges();
+  }
+
+  function uint8ToBase64(bytes) {
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+      binary += String.fromCharCode.apply(null, sub);
+    }
+    return btoa(binary);
+  }
+
+  function utf8ToBase64(str) {
+    return uint8ToBase64(new TextEncoder().encode(str));
+  }
+
+  function dataUrlToBase64AndExt(dataUrl) {
+    const match = String(dataUrl || "").match(/^data:([^;]+);base64,(.+)$/);
+    if (!match) return null;
+    const mime = match[1].toLowerCase();
+    let ext = "png";
+    if (mime.includes("jpeg") || mime.includes("jpg")) ext = "jpeg";
+    else if (mime.includes("webp")) ext = "webp";
+    else if (mime.includes("svg")) ext = "svg";
+    else if (mime.includes("gif")) ext = "gif";
+    return { base64: match[2], ext };
+  }
+
+  async function githubUpsertFile(gh, filePath, base64Content, message) {
+    const encodedPath = filePath
+      .split("/")
+      .map((seg) => encodeURIComponent(seg))
+      .join("/");
+    const url = `https://api.github.com/repos/${encodeURIComponent(gh.owner)}/${encodeURIComponent(gh.repo)}/contents/${encodedPath}`;
+    const headers = {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${gh.token}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+    };
+
+    // Fetch existing file SHA if present
+    let sha = undefined;
+    const getResp = await fetch(`${url}?ref=${encodeURIComponent(gh.branch)}`, { headers });
+    if (getResp.ok) {
+      const existing = await getResp.json();
+      sha = existing.sha;
+    } else if (getResp.status !== 404) {
+      const errData = await getResp.json().catch(() => ({}));
+      throw new Error(errData.message || `GitHub GET ${filePath} failed (HTTP ${getResp.status})`);
+    }
+
+    const putResp = await fetch(url, {
+      method: "PUT",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message,
+        content: base64Content,
+        branch: gh.branch,
+        ...(sha ? { sha } : {}),
+      }),
+    });
+    if (!putResp.ok) {
+      const errData = await putResp.json().catch(() => ({}));
+      throw new Error(errData.message || `GitHub PUT ${filePath} failed (HTTP ${putResp.status})`);
+    }
+    return putResp.json();
+  }
+
+  async function publishToGitHub({ commitMessage = "Update event settings and registrations", silent = false } = {}) {
+    if (!state.editMode || !isAdminAuthorized()) {
+      openUnlockModal();
+      showAlert("Publishing to GitHub is only allowed in Edit Mode.");
+      return false;
+    }
+    const gh = getGitHubSettings();
+    if (!gh.owner || !gh.repo || !gh.token) {
+      openGitHubSyncModal();
+      showAlert("Add your GitHub Personal Access Token in ☁ GitHub Sync to publish files to GitHub.");
+      return false;
+    }
+
+    try {
+      showAlert(`Publishing ${gh.settingsPath} & ${gh.excelPath} to GitHub (${gh.owner}/${gh.repo})…`, { busy: true });
+
+      // Upload any inline base64 images (logo, banner, payment QR) cleanly to assets/ on GitHub
+      if (cfg.brand.badgeUrl && cfg.brand.badgeUrl.startsWith("data:")) {
+        const parsed = dataUrlToBase64AndExt(cfg.brand.badgeUrl);
+        if (parsed) {
+          const assetPath = `assets/logo-custom.${parsed.ext}`;
+          await githubUpsertFile(gh, assetPath, parsed.base64, "Update brand logo asset");
+          cfg.brand.badgeUrl = `${assetPath}?v=${Date.now()}`;
+        }
+      }
+      if (cfg.event.bannerUrl && cfg.event.bannerUrl.startsWith("data:")) {
+        const parsed = dataUrlToBase64AndExt(cfg.event.bannerUrl);
+        if (parsed) {
+          const assetPath = `assets/banner-custom.${parsed.ext}`;
+          await githubUpsertFile(gh, assetPath, parsed.base64, "Update hero banner asset");
+          cfg.event.bannerUrl = `${assetPath}?v=${Date.now()}`;
+        }
+      }
+      if (cfg.event.paymentQrUrl && cfg.event.paymentQrUrl.startsWith("data:")) {
+        const parsed = dataUrlToBase64AndExt(cfg.event.paymentQrUrl);
+        if (parsed) {
+          const assetPath = `assets/qr-custom.${parsed.ext}`;
+          await githubUpsertFile(gh, assetPath, parsed.base64, "Update payment QR asset");
+          cfg.event.paymentQrUrl = `${assetPath}?v=${Date.now()}`;
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const settingsObj = {
+        ...getAllEditableSegmentsPayload(),
+        updatedAt: nowIso,
+      };
+      const settingsJson = JSON.stringify(settingsObj, null, 2) + "\n";
+
+      // 1. Publish data/settings.json
+      await githubUpsertFile(gh, gh.settingsPath, utf8ToBase64(settingsJson), `${commitMessage} (settings.json)`);
+
+      // 2. Publish data/registrations.xlsx
+      const xlsxBytes = buildCurrentWorkbookBytes();
+      await githubUpsertFile(gh, gh.excelPath, uint8ToBase64(xlsxBytes), `${commitMessage} (registrations.xlsx)`);
+
+      // Keep local storage timestamp synced with GitHub
+      writeJson(GLOBAL_KEYS.overrides, settingsObj);
+      state.lastPublishedAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      renderAllContent();
+
+      if (!silent) {
+        showAlert(
+          `Published ${gh.settingsPath} & ${gh.excelPath} to GitHub! Public visitors will see updates within ~30–60 seconds.`,
+          { busy: true, autoClearMs: 5500 }
+        );
+      }
+      return true;
+    } catch (err) {
+      showAlert(`GitHub publish failed: ${err.message}`);
+      return false;
+    }
+  }
+
+  function downloadSettingsJson() {
+    if (!state.editMode || !isAdminAuthorized()) {
+      openUnlockModal();
+      return;
+    }
+    const obj = {
+      ...getAllEditableSegmentsPayload(),
+      updatedAt: new Date().toISOString(),
+    };
+    const blob = new Blob([JSON.stringify(obj, null, 2) + "\n"], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "settings.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showAlert("Downloaded settings.json (place in data/settings.json and push to GitHub).", {
+      busy: true,
+      autoClearMs: 3500,
+    });
+  }
+
+  function openGitHubSyncModal() {
+    if (!isAdminAuthorized()) {
+      openUnlockModal();
+      return;
+    }
+    const gh = getGitHubSettings();
+    openModal({
+      title: "☁ GitHub Sync (Publish to All Visitors)",
+      saveLabel: "Save & Publish Now",
+      html: `
+        <p class="muted" style="margin-bottom:12px;">
+          Publish your edited segments (<code>${escapeHtml(gh.settingsPath)}</code>) and Excel registrations (<code>${escapeHtml(gh.excelPath)}</code>) straight to your GitHub repo so every visitor sees your latest changes automatically.
+        </p>
+
+        <div class="grid2">
+          <div class="field">
+            <label class="fieldLabel" for="ghOwner">GitHub username / owner</label>
+            <input id="ghOwner" type="text" value="${escapeHtml(gh.owner)}" placeholder="elson1982" />
+          </div>
+          <div class="field">
+            <label class="fieldLabel" for="ghRepo">Repository name</label>
+            <input id="ghRepo" type="text" value="${escapeHtml(gh.repo)}" placeholder="crazy_crawler" />
+          </div>
+        </div>
+
+        <div class="grid2">
+          <div class="field">
+            <label class="fieldLabel" for="ghBranch">Branch</label>
+            <input id="ghBranch" type="text" value="${escapeHtml(gh.branch)}" placeholder="main" />
+          </div>
+          <div class="field">
+            <label class="fieldLabel" for="ghSettingsPath">Settings file path</label>
+            <input id="ghSettingsPath" type="text" value="${escapeHtml(gh.settingsPath)}" placeholder="data/settings.json" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="fieldLabel" for="ghExcelPath">Excel file path in repo</label>
+          <input id="ghExcelPath" type="text" value="${escapeHtml(gh.excelPath)}" placeholder="data/registrations.xlsx" />
+        </div>
+
+        <div class="field">
+          <label class="fieldLabel" for="ghToken">GitHub Fine-Grained Personal Access Token (saved only in this browser)</label>
+          <div class="pwWrap">
+            <input id="ghToken" type="password" value="${escapeHtml(gh.token)}" placeholder="github_pat_..." autocomplete="off" />
+            <button type="button" class="btn compact" id="toggleGhTokenBtn">Show</button>
+          </div>
+        </div>
+
+        <label class="checkRow" style="margin-bottom:12px;">
+          <input id="ghAutoPub" type="checkbox" ${gh.autoPublish ? "checked" : ""} />
+          <span>Auto-publish <code>settings.json</code> &amp; <code>registrations.xlsx</code> to GitHub whenever I save a segment or update the roster</span>
+        </label>
+
+        <div class="editorBarActions" style="margin-bottom:10px;">
+          <button type="button" class="btn mini" id="testGhConnBtn">Test Connection</button>
+          <button type="button" class="btn mini" id="downloadSettingsOnlyBtn">↓ Download settings.json</button>
+          ${gh.token ? `<button type="button" class="btn mini danger" id="clearGhTokenBtn">Disconnect token</button>` : ""}
+        </div>
+
+        <p id="ghTestMsg" class="modalError" hidden></p>
+
+        <div class="setupStepsBox">
+          <strong style="color:var(--ink);">How to get a safe token (1 minute):</strong>
+          <ol>
+            <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub Fine-Grained Tokens ↗</a>.</li>
+            <li>Under <strong>Repository access</strong>, choose <em>Only select repositories</em> → select <code>${escapeHtml(gh.owner)}/${escapeHtml(gh.repo)}</code>.</li>
+            <li>Under <strong>Repository permissions → Contents</strong>, choose <strong>Read and write</strong>, click <strong>Generate token</strong>, and paste it above. (Your token stays strictly in your own browser — never uploaded to GitHub.)</li>
+          </ol>
+        </div>
+      `,
+      onMount: (body) => {
+        const tokenInp = body.querySelector("#ghToken");
+        const toggleBtn = body.querySelector("#toggleGhTokenBtn");
+        const msgBox = body.querySelector("#ghTestMsg");
+
+        toggleBtn.addEventListener("click", () => {
+          const showing = tokenInp.type === "text";
+          tokenInp.type = showing ? "password" : "text";
+          toggleBtn.textContent = showing ? "Show" : "Hide";
+        });
+
+        body.querySelector("#downloadSettingsOnlyBtn").addEventListener("click", () => downloadSettingsJson());
+
+        const clearBtn = body.querySelector("#clearGhTokenBtn");
+        if (clearBtn) {
+          clearBtn.addEventListener("click", () => {
+            tokenInp.value = "";
+            saveGitHubSettings({ ...getGitHubSettings(), token: "" });
+            msgBox.textContent = "Disconnected GitHub token from this browser.";
+            msgBox.style.background = "var(--alert-info-bg)";
+            msgBox.style.color = "var(--hold-ink)";
+            msgBox.hidden = false;
+          });
+        }
+
+        body.querySelector("#testGhConnBtn").addEventListener("click", async () => {
+          const owner = body.querySelector("#ghOwner").value.trim();
+          const repo = body.querySelector("#ghRepo").value.trim();
+          const token = tokenInp.value.trim();
+          if (!owner || !repo || !token) {
+            msgBox.textContent = "Enter owner, repo name, and token first.";
+            msgBox.hidden = false;
+            return;
+          }
+          msgBox.textContent = "Testing GitHub access…";
+          msgBox.style.background = "var(--alert-info-bg)";
+          msgBox.style.color = "var(--hold-ink)";
+          msgBox.hidden = false;
+          try {
+            const resp = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, {
+              headers: {
+                Accept: "application/vnd.github+json",
+                Authorization: `Bearer ${token}`,
+              },
+            });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.message || `HTTP ${resp.status}`);
+            const canPush = data.permissions && data.permissions.push;
+            msgBox.textContent = canPush
+              ? `✓ Connected to ${data.full_name} with write access!`
+              : `Connected to ${data.full_name}, but token appears read-only (grant Contents: Read and write).`;
+            msgBox.style.background = canPush ? "var(--live-bg)" : "var(--alert-bg)";
+            msgBox.style.color = canPush ? "var(--live-ink)" : "var(--alert-ink)";
+          } catch (err) {
+            msgBox.textContent = `Connection failed: ${err.message}`;
+            msgBox.style.background = "var(--alert-bg)";
+            msgBox.style.color = "var(--alert-ink)";
+          }
+        });
+      },
+      onSave: async (body) => {
+        const next = {
+          owner: body.querySelector("#ghOwner").value.trim() || "elson1982",
+          repo: body.querySelector("#ghRepo").value.trim() || "crazy_crawler",
+          branch: body.querySelector("#ghBranch").value.trim() || "main",
+          settingsPath: body.querySelector("#ghSettingsPath").value.trim() || "data/settings.json",
+          excelPath: body.querySelector("#ghExcelPath").value.trim() || "data/registrations.xlsx",
+          token: body.querySelector("#ghToken").value.trim(),
+          autoPublish: body.querySelector("#ghAutoPub").checked,
+        };
+        saveGitHubSettings(next);
+        if (next.token) {
+          const ok = await publishToGitHub({ commitMessage: "Publish event settings & registrations" });
+          if (ok) closeModal();
+        } else {
+          closeModal();
+          showAlert("GitHub repository settings saved (add a token anytime to enable 1-click publishing).", {
+            busy: true,
+            autoClearMs: 3500,
+          });
+        }
+      },
+    });
+  }
+
+  /* ============================================
    * Local Excel (.xlsx) Workbook Build & Sync
    * ============================================ */
 
@@ -937,7 +1290,10 @@
   }
 
   function persistLocalOverrides() {
-    return writeJson(GLOBAL_KEYS.overrides, getAllEditableSegmentsPayload());
+    return writeJson(GLOBAL_KEYS.overrides, {
+      ...getAllEditableSegmentsPayload(),
+      updatedAt: new Date().toISOString(),
+    });
   }
 
   function buildReadableSegmentRows(nowIso) {
@@ -1229,12 +1585,44 @@
   }
 
   async function loadFromRepoExcel({ silent = true } = {}) {
-    if (!cfg.excelDataUrl || !window.ExcelStore) return { loaded: false };
+    let remoteSettingsTs = 0;
+    const localOv = readJson(GLOBAL_KEYS.overrides, null);
+    const localOvTs = localOv && localOv.updatedAt ? Date.parse(localOv.updatedAt) || 0 : 0;
+
+    // 1. Load published data/settings.json from repo first (fastest & authoritative for all visitors)
+    if (cfg.settingsDataUrl) {
+      try {
+        const sResp = await fetch(`${cfg.settingsDataUrl}?t=${Date.now()}`);
+        if (sResp.ok) {
+          const sData = await sResp.json();
+          remoteSettingsTs = Date.parse(sData.updatedAt || "") || 1;
+          if (!localOv || remoteSettingsTs >= localOvTs) {
+            if (sData.brand) cfg.brand = { ...cfg.brand, ...sData.brand };
+            if (sData.event) cfg.event = { ...cfg.event, ...sData.event };
+            if (sData.banner) cfg.event = { ...cfg.event, ...sData.banner };
+            if (Array.isArray(sData.stages)) cfg.stages = sData.stages;
+            if (sData.rules) cfg.rules = { ...cfg.rules, ...sData.rules };
+            if (sData.access) cfg.access = { ...cfg.access, ...sData.access };
+            if (sData.email) cfg.email = { ...cfg.email, ...sData.email };
+            if (localOv && remoteSettingsTs >= localOvTs) {
+              localStorage.removeItem(GLOBAL_KEYS.overrides);
+            }
+          }
+        }
+      } catch {
+        // continue to Excel workbook
+      }
+    }
+
+    // 2. Load published data/registrations.xlsx from repo
+    if (!cfg.excelDataUrl || !window.ExcelStore) {
+      renderAllContent();
+      return { loaded: remoteSettingsTs > 0 };
+    }
     try {
       const resp = await fetch(`${cfg.excelDataUrl}?t=${Date.now()}`);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const buf = await resp.arrayBuffer();
-      const hasLocalOverrides = Boolean(readJson(GLOBAL_KEYS.overrides, null));
       const hasLocalEntries = Object.keys(getStoredEntries()).length > 0;
 
       const result = await applyWorkbookBuffer(buf, {
@@ -1243,25 +1631,28 @@
         preserveLocalIfEmpty: hasLocalEntries,
       });
 
-      // Keep local unsaved segment edits on top during local editing sessions
-      if (hasLocalOverrides) {
+      // Re-apply newer local unsaved segment edits only if they are newer than published GitHub settings.json
+      const freshLocalOv = readJson(GLOBAL_KEYS.overrides, null);
+      if (freshLocalOv && (!remoteSettingsTs || (Date.parse(freshLocalOv.updatedAt || "") || 0) > remoteSettingsTs)) {
         loadLocalOverridesIntoCfg();
+        renderAllContent();
+      } else {
         renderAllContent();
       }
 
       if (!silent) {
-        showAlert(`Loaded ${cfg.excelDataUrl} (${result.count} registered).`, {
+        showAlert(`Loaded ${cfg.settingsDataUrl} & ${cfg.excelDataUrl} (${result.count} registered).`, {
           busy: true,
           autoClearMs: 3000,
         });
       }
       return { loaded: true, ...result };
     } catch (err) {
-      renderSyncBadges();
+      renderAllContent();
       if (!silent) {
         showAlert(`Could not load ${cfg.excelDataUrl}: ${err.message}`);
       }
-      return { loaded: false };
+      return { loaded: remoteSettingsTs > 0 };
     }
   }
 
@@ -1369,16 +1760,29 @@
     renderAllContent();
 
     if (state.excelFileHandle) {
-      await writeToLinkedExcelFile({ silent: false });
+      await writeToLinkedExcelFile({ silent: true });
+    }
+
+    const gh = getGitHubSettings();
+    if (gh.token && gh.autoPublish) {
+      await publishToGitHub({ commitMessage: `Update ${segmentKey} segment` });
+      return true;
+    }
+
+    if (state.excelFileHandle) {
+      showAlert(`Saved to ${state.excelFileName}! Click '↑ Publish to GitHub' so all visitors see your changes.`, {
+        busy: true,
+        autoClearMs: 4200,
+      });
       return true;
     }
 
     if (!savedLocally) {
-      showAlert("Updated for this session — click 'Save Excel (.xlsx)' to save your workbook locally.");
+      showAlert("Updated for this session — click '↑ Publish to GitHub' or '↓ Save .xlsx' to save your changes.");
     } else {
-      showAlert("Segment updated! Click '↓ Save Excel (.xlsx)' or link a local .xlsx file to save to disk.", {
+      showAlert("Saved locally! Click '↑ Publish to GitHub' (in Edit Mode) so other visitors see this edit.", {
         busy: true,
-        autoClearMs: 3600,
+        autoClearMs: 4500,
       });
     }
     return true;
@@ -1425,25 +1829,39 @@
    * ============================================ */
 
   function renderSyncBadges() {
-    const savedNote = state.lastSavedAt ? ` · Saved ${state.lastSavedAt}` : "";
-    if (state.excelFileHandle) {
+    const gh = getGitHubSettings();
+    const savedNote = state.lastPublishedAt
+      ? ` · Published ${state.lastPublishedAt}`
+      : state.lastSavedAt
+      ? ` · Saved ${state.lastSavedAt}`
+      : "";
+    if (gh.token) {
+      el.excelSyncPill.textContent = `GitHub connected (${gh.owner}/${gh.repo})${savedNote}`;
+      el.excelSyncPill.className = "syncPill connected";
+    } else if (state.excelFileHandle) {
       el.excelSyncPill.textContent = `Auto-save: ${state.excelFileName}${savedNote}`;
       el.excelSyncPill.className = "syncPill connected";
-      el.rosterSourcePill.textContent = `Excel linked · ${state.excelFileName}`;
-      el.rosterSourcePill.className = "syncPill connected";
     } else if (state.excelSource === "repo_xlsx") {
-      el.excelSyncPill.textContent = `Loaded ${cfg.excelDataUrl} · Link .xlsx to auto-save`;
+      el.excelSyncPill.textContent = `Repo files loaded · Connect GitHub to publish`;
       el.excelSyncPill.className = "syncPill connected";
-      el.rosterSourcePill.textContent = `Excel workbook · ${cfg.excelDataUrl}`;
-      el.rosterSourcePill.className = "syncPill connected";
     } else if (state.excelSource === "imported_xlsx") {
       el.excelSyncPill.textContent = `Imported ${state.excelFileName}${savedNote}`;
       el.excelSyncPill.className = "syncPill connected";
+    } else {
+      el.excelSyncPill.textContent = `Connect GitHub Sync to publish edits`;
+      el.excelSyncPill.className = "syncPill";
+    }
+
+    if (state.excelFileHandle) {
+      el.rosterSourcePill.textContent = `Excel linked · ${state.excelFileName}`;
+      el.rosterSourcePill.className = "syncPill connected";
+    } else if (state.excelSource === "repo_xlsx") {
+      el.rosterSourcePill.textContent = `GitHub Excel · ${cfg.excelDataUrl}`;
+      el.rosterSourcePill.className = "syncPill connected";
+    } else if (state.excelSource === "imported_xlsx") {
       el.rosterSourcePill.textContent = `Excel workbook · ${state.excelFileName}`;
       el.rosterSourcePill.className = "syncPill connected";
     } else {
-      el.excelSyncPill.textContent = `Excel ready · Link .xlsx to auto-save`;
-      el.excelSyncPill.className = "syncPill";
       el.rosterSourcePill.textContent = `Local Excel storage (${state.excelFileName})`;
       el.rosterSourcePill.className = "syncPill";
     }
@@ -2647,8 +3065,13 @@
               localStorage.removeItem(keys.savedCode);
               clearHold();
               renderOverviewDynamic();
-              if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: false });
-              else showAlert("Cleared registered entries.", { busy: true, autoClearMs: 2500 });
+              if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: true });
+              const gh = getGitHubSettings();
+              if (gh.token && gh.autoPublish) {
+                await publishToGitHub({ commitMessage: "Clear registration entries" });
+              } else {
+                showAlert("Cleared registered entries.", { busy: true, autoClearMs: 2500 });
+              }
               renderManager();
             });
           }
@@ -2679,6 +3102,10 @@
             });
             renderOverviewDynamic();
             if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: true });
+            const gh = getGitHubSettings();
+            if (gh.token && gh.autoPublish) {
+              await publishToGitHub({ commitMessage: `Add driver ${name}` });
+            }
             renderManager();
           });
 
@@ -2694,8 +3121,13 @@
                 currentMap[code].updatedAt = Date.now();
                 saveStoredEntry(currentMap[code]);
                 renderOverviewDynamic();
-                if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: false });
-                else showAlert("Entry status updated.", { busy: true, autoClearMs: 2000 });
+                if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: true });
+                const gh = getGitHubSettings();
+                if (gh.token && gh.autoPublish) {
+                  await publishToGitHub({ commitMessage: `Update status for ${currentMap[code].name}` });
+                } else {
+                  showAlert("Entry status updated.", { busy: true, autoClearMs: 2000 });
+                }
               }
             });
           });
@@ -2708,6 +3140,10 @@
               deleteLocalEntry(code);
               renderOverviewDynamic();
               if (state.excelFileHandle) await writeToLinkedExcelFile({ silent: true });
+              const gh = getGitHubSettings();
+              if (gh.token && gh.autoPublish) {
+                await publishToGitHub({ commitMessage: `Remove entry ${code}` });
+              }
               renderManager();
             });
           });
@@ -2748,8 +3184,11 @@
             <button type="button" class="btn full" id="downloadExcelBtn">
               ↓ Download Excel Workbook (${escapeHtml(state.excelFileName)})
             </button>
+            <button type="button" class="btn full" id="downloadSettingsJsonBtn">
+              ↓ Download Settings File (settings.json)
+            </button>
             <button type="button" class="btn full" id="reloadRepoExcelBtn">
-              ↻ Reload Repo Workbook (${escapeHtml(cfg.excelDataUrl)})
+              ↻ Reload GitHub Files (settings.json &amp; registrations.xlsx)
             </button>
           </div>
         </div>
@@ -2778,6 +3217,9 @@
         body.querySelector("#downloadExcelBtn").addEventListener("click", () => {
           downloadExcelWorkbook();
         });
+        body.querySelector("#downloadSettingsJsonBtn").addEventListener("click", () => {
+          downloadSettingsJson();
+        });
         body.querySelector("#reloadRepoExcelBtn").addEventListener("click", async () => {
           await loadFromRepoExcel({ silent: false });
           closeModal();
@@ -2797,6 +3239,10 @@
     });
     el.doneEditingBtn.addEventListener("click", () => setEditMode(false));
     el.lockEditBtn.addEventListener("click", () => lockAndExitEditMode());
+    el.openGitHubSyncBtn.addEventListener("click", () => openGitHubSyncModal());
+    el.publishGitHubNowBtn.addEventListener("click", () =>
+      publishToGitHub({ commitMessage: "Publish event settings & registrations from Edit Mode" })
+    );
     el.openEmailSettingsBtn.addEventListener("click", () => openEmailSettingsModal());
     el.openAccessModalBtn.addEventListener("click", () => openAccessSettingsModal());
     el.openExcelStorageBtn.addEventListener("click", openExcelStorageModal);

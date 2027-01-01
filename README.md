@@ -6,6 +6,7 @@ A zero-server, static RC crawler event registration page built to run locally an
 
 - `index.html` — Main event registration page (Overview, 15-per-page Registered Driver list, Multi-step Registration Form, Entry Pass lookup & printable ticket, and inline Edit Mode)
 - `rules.html` — Standalone Event Rules & Scoring page (automatically reflects edits saved in `data/registrations.xlsx`)
+- `data/settings.json` — Published JSON settings file containing all editable segments (`brand`, `banner`, `event`, `stages`, `rules`, `access`, `email`) loaded automatically for every visitor
 - `data/registrations.xlsx` — Multi-sheet Excel workbook containing:
   - **`Registrations`** — Registered driver records (`Timestamp`, `Pass Code`, `Race #`, `Name`, `Team Members`, `WhatsApp`, `Email`, `Payment Method`, `Payment Status`, `Status`, `Checked In`, `Receipt File Name`, `Updated At`)
   - **`Segments`** — Human-readable table of all 5 editable page segments (`Brand`, `Banner`, `Event`, `Special Stages`, `Rules`)

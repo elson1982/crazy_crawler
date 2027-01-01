@@ -4,9 +4,20 @@
  * (default: data/registrations.xlsx) so the site works locally and deploys cleanly to GitHub Pages.
  */
 window.EVENT_CONFIG = {
-  // Path to the Excel workbook inside this repo (loaded automatically on GitHub Pages & localhost).
+  // Paths to the published data files inside this GitHub repository (auto-loaded for all visitors).
+  settingsDataUrl: "data/settings.json",
   excelDataUrl: "data/registrations.xlsx",
   excelFileName: "registrations.xlsx",
+
+  // Default GitHub repository target for Edit Mode "Publish to GitHub"
+  // (Organiser token is stored ONLY in browser localStorage — never committed to GitHub.)
+  github: {
+    owner: "elson1982",
+    repo: "crazy_crawler",
+    branch: "main",
+    settingsPath: "data/settings.json",
+    excelPath: "data/registrations.xlsx",
+  },
 
   // Edit Mode Access Control (salted SHA-256 hash — default passcode: "CRAZY2027")
   // You can change your passcode anytime inside Edit Mode -> "🔒 Access".

@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#141416" />
     <title>Event Rules — CRAZY CRAWLER</title>
     <link rel="icon" href="assets/logo.jpeg" />
-    <link rel="stylesheet" href="css/style.css?v=13" />
+    <link rel="stylesheet" href="css/style.css?v=14" />
   </head>
   <body class="racepage">
     <div id="race">
@@ -77,49 +77,71 @@
       </main>
     </div>
 
-    <script src="js/excel-store.js?v=12"></script>
-    <script src="js/config.js?v=12"></script>
+    <script src="js/excel-store.js?v=14"></script>
+    <script src="js/config.js?v=14"></script>
     <script>
       (async function () {
         const baseCfg = window.EVENT_CONFIG;
         if (!baseCfg) return;
 
         let cfg = JSON.parse(JSON.stringify(baseCfg));
+        let remoteUpdatedAt = 0;
 
-        // 1. Load published workbook from data/registrations.xlsx (if present)
+        // 1. Load published settings from data/settings.json (primary GitHub settings file)
         try {
-          if (cfg.excelDataUrl && window.ExcelStore) {
-            const resp = await fetch(cfg.excelDataUrl + "?t=" + Date.now());
+          if (cfg.settingsDataUrl) {
+            const resp = await fetch(cfg.settingsDataUrl + "?t=" + Date.now());
             if (resp.ok) {
-              const wb = await window.ExcelStore.readWorkbook(await resp.arrayBuffer());
-              const configRows = wb.Config || [];
-              for (let i = 1; i < configRows.length; i++) {
-                const key = String(configRows[i][0] || "").trim();
-                const raw = configRows[i][1];
-                if (!key || !raw) continue;
-                try {
-                  const val = JSON.parse(raw);
-                  if (key === "brand") cfg.brand = { ...cfg.brand, ...val };
-                  else if (key === "event") cfg.event = { ...cfg.event, ...val };
-                  else if (key === "banner") cfg.event = { ...cfg.event, ...val };
-                  else if (key === "stages" && Array.isArray(val)) cfg.stages = val;
-                  else if (key === "rules") cfg.rules = { ...cfg.rules, ...val };
-                } catch {}
-              }
+              const data = await resp.json();
+              remoteUpdatedAt = Date.parse(data.updatedAt || "") || 0;
+              if (data.brand) cfg.brand = { ...cfg.brand, ...data.brand };
+              if (data.event) cfg.event = { ...cfg.event, ...data.event };
+              if (data.banner) cfg.event = { ...cfg.event, ...data.banner };
+              if (Array.isArray(data.stages)) cfg.stages = data.stages;
+              if (data.rules) cfg.rules = { ...cfg.rules, ...data.rules };
             }
           }
         } catch {}
 
-        // 2. Apply any local browser edits on top
+        // 2. Fallback to data/registrations.xlsx Config tab if settings.json wasn't loaded
+        if (!remoteUpdatedAt) {
+          try {
+            if (cfg.excelDataUrl && window.ExcelStore) {
+              const resp = await fetch(cfg.excelDataUrl + "?t=" + Date.now());
+              if (resp.ok) {
+                const wb = await window.ExcelStore.readWorkbook(await resp.arrayBuffer());
+                const configRows = wb.Config || [];
+                for (let i = 1; i < configRows.length; i++) {
+                  const key = String(configRows[i][0] || "").trim();
+                  const raw = configRows[i][1];
+                  if (!key || !raw) continue;
+                  try {
+                    const val = JSON.parse(raw);
+                    if (key === "brand") cfg.brand = { ...cfg.brand, ...val };
+                    else if (key === "event") cfg.event = { ...cfg.event, ...val };
+                    else if (key === "banner") cfg.event = { ...cfg.event, ...val };
+                    else if (key === "stages" && Array.isArray(val)) cfg.stages = val;
+                    else if (key === "rules") cfg.rules = { ...cfg.rules, ...val };
+                  } catch {}
+                }
+              }
+            }
+          } catch {}
+        }
+
+        // 3. Apply any newer local browser edits on top
         try {
           const overrideRaw = localStorage.getItem("ccw-config-overrides");
           if (overrideRaw) {
             const ov = JSON.parse(overrideRaw);
-            if (ov.brand) cfg.brand = { ...cfg.brand, ...ov.brand };
-            if (ov.event) cfg.event = { ...cfg.event, ...ov.event };
-            if (ov.banner) cfg.event = { ...cfg.event, ...ov.banner };
-            if (Array.isArray(ov.stages)) cfg.stages = ov.stages;
-            if (ov.rules) cfg.rules = { ...cfg.rules, ...ov.rules };
+            const localTs = Date.parse(ov.updatedAt || "") || 0;
+            if (!remoteUpdatedAt || localTs > remoteUpdatedAt) {
+              if (ov.brand) cfg.brand = { ...cfg.brand, ...ov.brand };
+              if (ov.event) cfg.event = { ...cfg.event, ...ov.event };
+              if (ov.banner) cfg.event = { ...cfg.event, ...ov.banner };
+              if (Array.isArray(ov.stages)) cfg.stages = ov.stages;
+              if (ov.rules) cfg.rules = { ...cfg.rules, ...ov.rules };
+            }
           }
         } catch {}
 
