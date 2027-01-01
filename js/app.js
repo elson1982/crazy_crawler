@@ -958,6 +958,7 @@
     if (!url) throw new Error("Live Cloud Sync URL is not configured.");
     const resp = await fetch(url, {
       method: "POST",
+      cache: "no-store",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({
         action,
@@ -3558,4 +3559,30 @@
       // ignore
     }
   });
+
+  // Live auto-refresh across devices: re-sync when returning to the tab and every 15s on Overview
+  let lastAutoSyncMs = 0;
+  let autoSyncInFlight = false;
+  async function maybeAutoSyncFromCloud() {
+    if (!getCloudApiUrl()) return;
+    if (document.hidden) return;
+    if (state.view !== "overview") return;
+    if (!el.editorModal.hidden) return;
+    if (autoSyncInFlight) return;
+    const now = Date.now();
+    if (now - lastAutoSyncMs < 4000) return;
+    lastAutoSyncMs = now;
+    autoSyncInFlight = true;
+    try {
+      await syncFromCloud({ silent: true });
+    } finally {
+      autoSyncInFlight = false;
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) maybeAutoSyncFromCloud();
+  });
+  window.addEventListener("focus", () => maybeAutoSyncFromCloud());
+  window.setInterval(() => maybeAutoSyncFromCloud(), 15000);
 })();
