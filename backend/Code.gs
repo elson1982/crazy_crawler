@@ -21,7 +21,10 @@
 
 const SETTINGS = {
   MASTER_SPREADSHEET_ID: "1JRqI18WPzZdBV_lzPWSxIeYroawsfmO_UZebjvHtY2A",
-  ROOT_FOLDER_NAME: "CRAZY CRAWLER - Registration Files",
+  // Dedicated "Event Registration" folder in Google Drive — all event spreadsheets are saved directly here
+  ROOT_FOLDER_ID: "13rSZUbjyek2PsJ63puzMQWOW4DGYh9hT",
+  ROOT_FOLDER_NAME: "Event Registration",
+  FILES_SUBFOLDER_NAME: "Event Files",
 
   SHEET_EVENTS: "Events",
   SHEET_PLATFORM: "Platform",
@@ -179,7 +182,18 @@ function getOrCreateFolder(parent, name) {
 }
 
 function getRootDriveFolder() {
+  if (SETTINGS.ROOT_FOLDER_ID) {
+    try {
+      return DriveApp.getFolderById(SETTINGS.ROOT_FOLDER_ID);
+    } catch (e) {
+      // fall back to folder lookup by name
+    }
+  }
   return getOrCreateFolder(null, SETTINGS.ROOT_FOLDER_NAME);
+}
+
+function getEventFilesParentFolder() {
+  return getOrCreateFolder(getRootDriveFolder(), SETTINGS.FILES_SUBFOLDER_NAME);
 }
 
 function ensureMasterRegistry() {
@@ -320,8 +334,8 @@ function getEventDriveFolders(ctx) {
     }
   }
   if (!eventFolder) {
-    const root = getRootDriveFolder();
-    eventFolder = getOrCreateFolder(root, ctx.meta.eventId);
+    const filesParent = getEventFilesParentFolder();
+    eventFolder = getOrCreateFolder(filesParent, ctx.meta.eventId);
     // Persist folder ID back to Events registry row
     ctx.eventsSheet
       .getRange(ctx.meta.rowIndex, 6, 1, 2)
@@ -1177,17 +1191,18 @@ function handleSuperCreateEvent(payload) {
     const passcodeHash = String(payload.passcodeHash || "").trim() || SETTINGS.DEFAULT_EVENT_PASSCODE_HASH;
     const setAsDefault = Boolean(payload.isDefault);
 
-    // 1. Create dedicated Google Drive folder for this event
+    // 1. Create dedicated Google Drive subfolder for receipts/assets inside Event Registration/Event Files/<EVENT_ID>
     const rootFolder = getRootDriveFolder();
-    const eventFolder = getOrCreateFolder(rootFolder, eventId);
+    const filesParent = getEventFilesParentFolder();
+    const eventFolder = getOrCreateFolder(filesParent, eventId);
     getOrCreateFolder(eventFolder, "Receipts");
     getOrCreateFolder(eventFolder, "Assets");
 
-    // 2. Create dedicated Google Sheet for this event & move into event folder
+    // 2. Create dedicated Google Sheet for this event & save directly inside the "Event Registration" folder
     const newSs = SpreadsheetApp.create(eventTitle + " — " + organizerName + " (Registration)");
     try {
       const ssFile = DriveApp.getFileById(newSs.getId());
-      ssFile.moveTo(eventFolder);
+      ssFile.moveTo(rootFolder);
     } catch (e) {
       // keep in Drive root if move fails
     }
