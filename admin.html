@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#141416" />
+    <title>Super-Admin Portal — CRAZY CRAWLER</title>
+    <link rel="icon" href="assets/logo.jpeg" />
+    <link rel="stylesheet" href="css/style.css?v=19" />
+  </head>
+  <body class="racepage">
+    <div id="race">
+      <header class="regTop">
+        <a href="index.html" class="regBrand">
+          <img src="assets/logo.jpeg" alt="Crazy Crawler logo" width="40" height="40" />
+          <span class="regBrandText">
+            <b>CRAZY CRAWLER</b>
+            <small>MULTI-ORGANIZER · SUPER-ADMIN</small>
+          </span>
+        </a>
+        <div class="headerActions">
+          <a href="index.html" class="btn compact">← Public Page</a>
+        </div>
+      </header>
+
+      <main id="content">
+        <!-- SUPER-ADMIN LOGIN -->
+        <section id="superLoginCard" class="eventCard">
+          <p class="eyebrow">PLATFORM ACCESS</p>
+          <h1>Super-Admin Portal</h1>
+          <p class="muted" style="margin-bottom: 16px;">
+            Enter your Super-Admin master passcode to create race events, auto-generate dedicated Google Sheets for each organizer, and manage event access.
+          </p>
+
+          <form id="superLoginForm" novalidate>
+            <div class="field">
+              <label class="fieldLabel" for="superPassInput">Master passcode</label>
+              <div class="pwWrap">
+                <input
+                  id="superPassInput"
+                  type="password"
+                  autocomplete="current-password"
+                  placeholder="Enter master passcode"
+                  required
+                />
+                <button type="button" class="btn compact" id="toggleSuperPwBtn">Show</button>
+              </div>
+            </div>
+            <p id="superLoginErr" class="modalError" hidden></p>
+            <button type="submit" class="go" id="superLoginBtn" style="margin-top: 12px;">
+              Unlock Super-Admin →
+            </button>
+          </form>
+        </section>
+
+        <!-- SUPER-ADMIN DASHBOARD -->
+        <div id="superDashboard" hidden>
+          <section class="eventCard">
+            <div class="space" style="margin-bottom: 8px;">
+              <div>
+                <p class="eyebrow" style="margin-bottom: 2px;">MULTI-ORGANIZER PLATFORM</p>
+                <h1 style="margin: 0;">Assigned Race Events</h1>
+              </div>
+              <span class="syncPill connected" id="eventsCountPill">0 events</span>
+            </div>
+            <p class="muted" style="margin-bottom: 14px;">
+              Each event has its own shareable <code>?event=EVENT-ID</code> URL, its own organizer Edit Mode passcode, and its own isolated Google Sheet &amp; Drive folder.
+            </p>
+
+            <div class="btnStack">
+              <button type="button" class="go" id="openCreateEventBtn">+ Create New Race Event</button>
+              <div class="editorBarActions">
+                <button type="button" class="btn mini" id="refreshEventsBtn">↻ Refresh List</button>
+                <a class="btn mini" id="openMasterSheetLink" href="https://docs.google.com/spreadsheets/d/1JRqI18WPzZdBV_lzPWSxIeYroawsfmO_UZebjvHtY2A/edit" target="_blank" rel="noopener noreferrer">Master Sheet ↗</a>
+                <button type="button" class="btn mini" id="changeMasterPwBtn">🔒 Master Passcode</button>
+                <button type="button" class="btn mini danger" id="superLogoutBtn">🔒 Lock</button>
+              </div>
+            </div>
+          </section>
+
+          <div id="eventsListWrap">
+            <div class="cardBox">
+              <p class="muted" style="margin: 0;">Loading assigned events…</p>
+            </div>
+          </div>
+        </div>
+
+        <p id="alertBar" role="alert" aria-live="assertive"></p>
+      </main>
+    </div>
+
+    <!-- Reusable Admin Modal -->
+    <div id="adminModal" class="modalBackdrop noPrint" hidden role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
+      <div class="modalDialog">
+        <div class="modalHeader">
+          <h2 id="adminModalTitle">Manage Event</h2>
+          <button type="button" class="btn mini" id="closeAdminModalBtn" aria-label="Close">✕</button>
+        </div>
+        <div class="modalBody" id="adminModalBody"></div>
+        <div class="modalFooter" id="adminModalFooter">
+          <button type="button" class="btn" id="cancelAdminModalBtn">Cancel</button>
+          <button type="button" class="go" id="saveAdminModalBtn">Save</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="js/config.js?v=19"></script>
+    <script src="js/admin.js?v=19"></script>
+  </body>
+</html>

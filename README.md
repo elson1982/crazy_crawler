@@ -1,22 +1,26 @@
-# CRAZY CRAWLER — RC Event Registration
+# CRAZY CRAWLER — Multi-Organizer RC Event Registration Platform
 
-A mobile-first RC crawler event registration web app hosted on **GitHub Pages** with **Live Multi-Device Sync** (Google Apps Script + Google Sheets + automatic Gmail Entry Pass emails) and **Edit-Mode-only Excel (`.xlsx`) export**.
+A multi-tenant, mobile-first RC crawler event registration platform hosted on **GitHub Pages**, powered by a free **Google Apps Script** backend with **dedicated Google Sheets per event**, **automatic Gmail Entry Pass emails**, **Super-Admin Portal**, and **Edit-Mode-only Excel (`.xlsx`) export**.
 
-## Key Features
+## Pages & URLs
 
-- **Live Multi-Device Sync (`backend/Code.gs`)**: Edits made by any organiser on any device (using your Edit Mode passcode) and registrations submitted by drivers on any phone reflect immediately for everyone — no tokens needed on each device.
-- **Automatic Entry Pass Emails via Gmail**: Every driver registration automatically emails a Crazy Crawler-themed HTML Entry Pass straight to the driver's registered email address using Apps Script's built-in `MailApp.sendEmail` (100% free).
-- **Edit Mode Access Control**: Entering **`✎ Edit`** requires your organiser passcode (default: **`CRAZY2027`**). Verified both in the browser and server-side in `Code.gs` via salted SHA-256 hash. Change your passcode or hide the `✎ Edit` button anytime in **`🔒 Access`**.
-- **15-per-Page Registered Driver Roster**: Automatically paginates registered drivers at 15 per page.
-- **Edit-Mode-Only Excel (`.xlsx`) Export**: Inside unlocked Edit Mode, click **`↓ Export .xlsx`** to download a complete 3-sheet Excel workbook (`Registrations`, `Segments`, `Config`) of all live data. Public visitors cannot see or use export.
+- **Default Event**: `index.html` (opens whichever event is marked `Default` in `admin.html`)
+- **Organizer-Specific Event**: `index.html?event=EVENT-ID` (e.g. `?event=TAWAU-SAFARI-2027`)
+- **Event Rules**: `rules.html?event=EVENT-ID`
+- **Super-Admin Portal**: `admin.html` (protected by your Master Passcode — default: **`CRAZY2027`**)
 
-## 2-Minute Live Multi-Device Setup
+## How Multi-Organizer Assignment Works
 
-1. Open your pre-formatted Google Sheet:
+1. Open **`admin.html`** and unlock with your Super-Admin Master Passcode (default: `CRAZY2027`, changeable via **`🔒 Master Passcode`**).
+2. Click **`+ Create New Race Event`**:
+   - Enter a unique Event ID slug (e.g. `TAWAU-SAFARI-2027`), Organizer Name, Event Title, Date, Venue, Fee, Slots, and optional Organizer Gmail.
+   - Assign a unique **Organizer Edit Mode Passcode** (or click `Random`).
+   - Clicking **Create** automatically creates a **brand-new isolated Google Sheet** + **Drive folder** for that event and shares the Sheet directly with the organizer's Gmail!
+3. Click **Copy** to hand the organizer their dedicated `?event=...` URL and passcode. They can edit only their own event's logo, banner, details, payment QR, stages, rules, roster, and Excel export.
+
+## Upgrading Your Apps Script Deployment (1 Minute)
+
+1. Open your Master Google Sheet:
    https://docs.google.com/spreadsheets/d/1JRqI18WPzZdBV_lzPWSxIeYroawsfmO_UZebjvHtY2A/edit
-2. Click **Extensions → Apps Script**, paste the contents of `backend/Code.gs` into `Code.gs`, and save (`Ctrl+S`).
-3. Click **Deploy → New deployment → Web app**:
-   - **Execute as**: `Me`
-   - **Who has access**: `Anyone`
-   - Authorize Google Sheets, Google Drive, and Gmail (send email) permissions, then copy the `/exec` URL.
-4. Paste that `/exec` URL into `cloudApiUrl` inside `js/config.js` and push to GitHub (so **every visitor & device** connects automatically!), or paste it into **`✎ Edit` → `⚡ Live Sync`** to test immediately.
+2. Click **Extensions → Apps Script** → replace `Code.gs` with the latest `backend/Code.gs` → Save (`Ctrl+S`).
+3. Click **Deploy → Manage deployments → ✎ Edit → Version: New version → Deploy** (keeping the same deployment preserves your existing `/exec` URL!).

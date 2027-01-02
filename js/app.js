@@ -14,12 +14,22 @@
   const MAX_FAILED_ATTEMPTS = 5;
   const LOCKOUT_MS = 60 * 1000;
 
+  // Multi-event URL routing (?event=EVENT-ID). Empty means Default Event.
+  const urlParams = new URLSearchParams(window.location.search);
+  const REQUESTED_EVENT_SLUG = (urlParams.get("event") || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const EVENT_SCOPE = REQUESTED_EVENT_SLUG || "DEFAULT";
+
   const GLOBAL_KEYS = {
-    overrides: "ccw-config-overrides",
-    sessionAuth: "ccw-admin-session-hash",
-    lockout: "ccw-admin-lockout",
+    overrides: `ccw-config-overrides:${EVENT_SCOPE}`,
+    sessionAuth: `ccw-admin-session-hash:${EVENT_SCOPE}`,
+    lockout: `ccw-admin-lockout:${EVENT_SCOPE}`,
     cloudApiUrl: "ccw-cloud-api-url",
-    cloudCache: "ccw-cloud-cache",
+    cloudCache: `ccw-cloud-cache:${EVENT_SCOPE}`,
+    superSessionAuth: "ccw-super-admin-hash",
   };
 
   const REG_HEADERS = [
@@ -97,7 +107,7 @@
   loadLocalOverridesIntoCfg();
 
   function storageKeys() {
-    const eventId = cfg.event.id || "EVENT";
+    const eventId = REQUESTED_EVENT_SLUG || cfg.event.id || "EVENT";
     return {
       entries: `bsara-entries:${eventId}`,
       savedCode: `bsara-pass-${eventId}`,
@@ -127,6 +137,9 @@
     doneEditingBtn: $("doneEditingBtn"),
 
     liveBootLoader: $("liveBootLoader"),
+    eventErrorCard: $("eventErrorCard"),
+    eventErrorTitle: $("eventErrorTitle"),
+    eventErrorMsg: $("eventErrorMsg"),
     viewOverview: $("viewOverview"),
     heroBanner: $("heroBanner"),
     statusTag: $("statusTag"),
@@ -243,6 +256,7 @@
     selectedReceipt: null,
 
     // Local Excel File System Access handle & Live Cloud Sync state
+    resolvedEventId: REQUESTED_EVENT_SLUG || cfg.event.id || "",
     excelFileHandle: null,
     excelFileName: cfg.excelFileName || "registrations.xlsx",
     excelSource: "browser", // "cloud_live" | "linked_file" | "repo_xlsx" | "imported_xlsx" | "browser"
@@ -958,15 +972,20 @@
   async function cloudCall(action, body = {}) {
     const url = getCloudApiUrl();
     if (!url) throw new Error("Live Cloud Sync URL is not configured.");
+    let superHash = "";
+    try {
+      superHash = sessionStorage.getItem(GLOBAL_KEYS.superSessionAuth) || "";
+    } catch {}
     const resp = await fetch(url, {
       method: "POST",
       cache: "no-store",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({
         action,
-        event: cfg.event.id,
+        event: REQUESTED_EVENT_SLUG || "",
         authHash: getSessionAuthHash(),
-        pageUrl: window.location.href.split("?")[0].split("#")[0],
+        superAuthHash: superHash,
+        pageUrl: window.location.href.split("#")[0],
         ...body,
       }),
     });
@@ -1042,6 +1061,11 @@
     if (!silent) showAlert("Syncing live data across devices…", { busy: true });
     try {
       const data = await cloudCall("view");
+      if (el.eventErrorCard) el.eventErrorCard.hidden = true;
+      if (data.eventId) {
+        state.resolvedEventId = data.eventId;
+        cfg.event.id = data.eventId;
+      }
       if (data.config && Object.keys(data.config).length > 0) {
         applyConfigObjectToCfg(data.config);
         localStorage.removeItem(GLOBAL_KEYS.overrides);
@@ -1065,6 +1089,15 @@
     } catch (err) {
       setBootLoading(false);
       state.cloudConnected = false;
+      if (REQUESTED_EVENT_SLUG && /not found|archived/i.test(err.message || "")) {
+        el.viewOverview.hidden = true;
+        if (el.eventErrorCard) {
+          el.eventErrorTitle.textContent = /archived/i.test(err.message) ? "Event archived" : "Event not found";
+          el.eventErrorMsg.textContent = err.message;
+          el.eventErrorCard.hidden = false;
+        }
+        return { connected: false, error: err.message };
+      }
       renderAllContent();
       if (!silent) showAlert(`Live Sync failed: ${err.message}`);
       return { connected: false, error: err.message };
@@ -1091,7 +1124,8 @@
         </div>
 
         <div class="editorBarActions" style="margin-bottom:10px;">
-          <a class="btn mini" href="${escapeHtml(state.cloudSheetUrl)}" target="_blank" rel="noopener noreferrer">Open Google Sheet ↗</a>
+          <a class="btn mini" href="${escapeHtml(state.cloudSheetUrl)}" target="_blank" rel="noopener noreferrer">Open Event Sheet ↗</a>
+          <a class="btn mini" href="admin.html">⚡ Super-Admin Portal</a>
           <button type="button" class="btn mini" id="pushAllCloudBtn">↑ Push all segments to Cloud</button>
           ${currentUrl ? `<button type="button" class="btn mini danger" id="clearCloudUrlBtn">Disconnect</button>` : ""}
         </div>
@@ -1822,6 +1856,14 @@
     } else {
       el.eventPdfWrap.hidden = true;
     }
+
+    // Scope rules.html links to the active ?event=... slug
+    const rulesHref = REQUESTED_EVENT_SLUG
+      ? `rules.html?event=${encodeURIComponent(REQUESTED_EVENT_SLUG)}`
+      : "rules.html";
+    document.querySelectorAll('a.rulesFooterLink').forEach((a) => {
+      a.setAttribute("href", rulesHref);
+    });
 
     el.stagesBody.innerHTML = (cfg.stages || [])
       .map(

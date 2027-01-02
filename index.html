@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#141416" />
     <title>Event Registration — CRAZY CRAWLER</title>
     <link rel="icon" href="assets/logo.jpeg" />
-    <link rel="stylesheet" href="css/style.css?v=18" />
+    <link rel="stylesheet" href="css/style.css?v=19" />
   </head>
   <body class="racepage">
     <div id="race">
@@ -53,6 +53,14 @@
           <h2 style="margin-bottom: 6px;">Loading live event details…</h2>
           <p class="muted" style="margin: 0;">Fetching the latest event info and registered drivers.</p>
           <div class="bootBar" aria-hidden="true"></div>
+        </section>
+
+        <!-- EVENT NOT FOUND / ARCHIVED CARD -->
+        <section id="eventErrorCard" class="eventCard" hidden>
+          <p class="eyebrow">EVENT UNAVAILABLE</p>
+          <h1 id="eventErrorTitle">Event not found</h1>
+          <p class="muted" id="eventErrorMsg" style="margin-bottom: 16px;"></p>
+          <a href="index.html" class="go" style="text-decoration: none;">Open default event →</a>
         </section>
 
         <!-- VIEW 1: EVENT OVERVIEW -->
@@ -403,8 +411,8 @@
       </div>
     </div>
 
-    <script src="js/excel-store.js?v=18"></script>
-    <script src="js/config.js?v=18"></script>
-    <script src="js/app.js?v=18"></script>
+    <script src="js/excel-store.js?v=19"></script>
+    <script src="js/config.js?v=19"></script>
+    <script src="js/app.js?v=19"></script>
   </body>
 </html>

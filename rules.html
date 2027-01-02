@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#141416" />
     <title>Event Rules — CRAZY CRAWLER</title>
     <link rel="icon" href="assets/logo.jpeg" />
-    <link rel="stylesheet" href="css/style.css?v=18" />
+    <link rel="stylesheet" href="css/style.css?v=19" />
   </head>
   <body class="racepage">
     <div id="race">
@@ -77,19 +77,35 @@
       </main>
     </div>
 
-    <script src="js/excel-store.js?v=18"></script>
-    <script src="js/config.js?v=18"></script>
+    <script src="js/excel-store.js?v=19"></script>
+    <script src="js/config.js?v=19"></script>
     <script>
       (async function () {
         const baseCfg = window.EVENT_CONFIG;
         if (!baseCfg) return;
 
+        const urlParams = new URLSearchParams(window.location.search);
+        const eventSlug = (urlParams.get("event") || "")
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9_-]+/g, "-")
+          .replace(/^-+|-+$/g, "");
+        const scope = eventSlug || "DEFAULT";
+
+        // Preserve ?event=... on back links to registration page
+        if (eventSlug) {
+          const backHref = "index.html?event=" + encodeURIComponent(eventSlug);
+          document.querySelectorAll('a[href="index.html"]').forEach((a) => {
+            a.setAttribute("href", backHref);
+          });
+        }
+
         let cfg = JSON.parse(JSON.stringify(baseCfg));
         let remoteUpdatedAt = 0;
 
-        // Instant cached cloud snapshot if available (zero flash of old defaults)
+        // Instant cached cloud snapshot for this specific event
         try {
-          const cachedRaw = localStorage.getItem("ccw-cloud-cache");
+          const cachedRaw = localStorage.getItem("ccw-cloud-cache:" + scope);
           if (cachedRaw) {
             const snap = JSON.parse(cachedRaw);
             if (snap && snap.config) {
@@ -102,12 +118,14 @@
           }
         } catch {}
 
-        // 0. Live multi-device cloud backend (Google Apps Script) if configured
+        // 0. Live multi-device cloud backend (Google Apps Script) scoped to ?event=...
         try {
           const cloudSaved = localStorage.getItem("ccw-cloud-api-url") || "";
           const cloudUrl = (cloudSaved || cfg.cloudApiUrl || "").trim();
           if (cloudUrl) {
-            const resp = await fetch(cloudUrl + (cloudUrl.includes("?") ? "&" : "?") + "action=view&t=" + Date.now(), { cache: "no-store" });
+            const sep = cloudUrl.includes("?") ? "&" : "?";
+            const evParam = eventSlug ? "&event=" + encodeURIComponent(eventSlug) : "";
+            const resp = await fetch(cloudUrl + sep + "action=view" + evParam + "&t=" + Date.now(), { cache: "no-store" });
             const data = await resp.json();
             if (data && data.ok && data.config) {
               remoteUpdatedAt = Date.parse(data.syncedAt || "") || Date.now();

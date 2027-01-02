@@ -1,42 +1,56 @@
 /**
- * CRAZY CRAWLER — Live Multi-Device Registration Backend (Google Apps Script)
+ * CRAZY CRAWLER — Multi-Organizer Live Registration Backend (Google Apps Script)
  *
- * Pre-configured for your Google Sheet:
+ * Master Registry Spreadsheet:
  *   https://docs.google.com/spreadsheets/d/1JRqI18WPzZdBV_lzPWSxIeYroawsfmO_UZebjvHtY2A/edit
  *
- * Features:
- * 1. Instant multi-device sync for ALL editable segments (Brand, Banner, Event, Stages, Rules, Access)
- *    stored in "Config" + human-readable "Segments" tabs.
- * 2. Live "Registered Driver" roster served directly from the "Registrations" tab.
- * 3. Server-side SHA-256 passcode verification (matches your Edit Mode passcode, default: CRAZY2027).
- * 4. Free automatic HTML Entry Pass emails sent via Gmail (MailApp.sendEmail) on registration save.
- * 5. Automatic Google Drive storage for uploaded payment receipts & custom Logo/Banner/QR images.
+ * Multi-Organizer Architecture:
+ * - Master Sheet contains an "Events" tab mapping each Event ID -> its own dedicated Google Sheet & Drive folder.
+ * - Your existing event ("BORNEO-RC-SAFARI-2027") remains the Default Event (Is Default = TRUE),
+ *   using this Master Sheet's Registrations/Config/Segments/Holds tabs with zero data loss.
+ * - Creating a new event from admin.html automatically creates a brand-new formatted Google Sheet
+ *   and Google Drive subfolder for that event, and optionally shares the Sheet with the organizer's Gmail.
+ * - Each organizer unlocks Edit Mode on their own ?event=EVENT-ID link with their own unique passcode.
+ * - Super-Admin (admin.html) uses your Master Passcode (default: CRAZY2027, changeable in admin.html).
  *
- * Deploy Steps (2 minutes):
- * 1. Open your Google Sheet -> Extensions -> Apps Script.
- * 2. Paste this entire file into Code.gs and click Save (Ctrl+S).
- * 3. Click Deploy -> New deployment -> Web app:
- *      - Execute as: Me
- *      - Who has access: Anyone
- * 4. Authorize Google Sheets, Google Drive, and Gmail (send email) permissions.
- * 5. Copy the Web App URL (https://script.google.com/macros/s/.../exec) and paste it into
- *    js/config.js (cloudApiUrl) or inside Edit Mode -> "☁ Live Sync".
+ * Re-Deploy Steps after pasting:
+ * 1. Open your Master Google Sheet -> Extensions -> Apps Script -> paste this entire file -> Save (Ctrl+S).
+ * 2. Click Deploy -> Manage deployments -> ✎ Edit -> Version: "New version" -> Deploy.
+ *    (Keeping the same deployment preserves your existing /exec URL!)
  */
 
 const SETTINGS = {
-  SPREADSHEET_ID: "1JRqI18WPzZdBV_lzPWSxIeYroawsfmO_UZebjvHtY2A",
-  DRIVE_FOLDER_ID: "",
+  MASTER_SPREADSHEET_ID: "1JRqI18WPzZdBV_lzPWSxIeYroawsfmO_UZebjvHtY2A",
   ROOT_FOLDER_NAME: "CRAZY CRAWLER - Registration Files",
 
+  SHEET_EVENTS: "Events",
+  SHEET_PLATFORM: "Platform",
   SHEET_REGISTRATIONS: "Registrations",
   SHEET_CONFIG: "Config",
   SHEET_SEGMENTS: "Segments",
   SHEET_HOLDS: "Holds",
 
-  // Default salted SHA-256 hash for passcode "CRAZY2027" (overridden automatically when changed in Edit Mode -> Access)
-  DEFAULT_PASSCODE_HASH: "6d0c8f703b273c3ed78e963ff905ea74cea8cb4d2735e7b69535e52821d8aa4b",
+  // Default salted SHA-256 hashes for passcode "CRAZY2027"
+  DEFAULT_EVENT_PASSCODE_HASH: "6d0c8f703b273c3ed78e963ff905ea74cea8cb4d2735e7b69535e52821d8aa4b",
+  DEFAULT_SUPER_ADMIN_HASH: "c5065072e63450909bf7b639183cde4ea550079c7797755a33b0a080da01a40b",
+  DEFAULT_EVENT_ID: "BORNEO-RC-SAFARI-2027",
   DEFAULT_START_NUMBER: 101,
 };
+
+const EVENTS_HEADERS = [
+  "Event ID",
+  "Organizer Name",
+  "Organizer Email",
+  "Spreadsheet ID",
+  "Sheet URL",
+  "Drive Folder ID",
+  "Drive Folder URL",
+  "Status",
+  "Is Default",
+  "Passcode Hash",
+  "Created At",
+  "Updated At",
+];
 
 const REG_HEADERS = [
   "Timestamp",
@@ -78,9 +92,10 @@ function doPost(e) {
 
 function routeAction(action, payload) {
   switch (action) {
+    // Public & Organizer per-event actions
     case "ping":
     case "view":
-      return handleView();
+      return handleView(payload);
     case "reserve":
       return handleReserve(payload);
     case "releaseHold":
@@ -107,6 +122,18 @@ function routeAction(action, payload) {
       return handleAdminDeleteEntry(payload);
     case "adminClearEntries":
       return handleAdminClearEntries(payload);
+
+    // Super-Admin Platform actions (admin.html)
+    case "superVerify":
+      return handleSuperVerify(payload);
+    case "superListEvents":
+      return handleSuperListEvents(payload);
+    case "superCreateEvent":
+      return handleSuperCreateEvent(payload);
+    case "superUpdateEvent":
+      return handleSuperUpdateEvent(payload);
+    case "superChangeMasterPasscode":
+      return handleSuperChangeMasterPasscode(payload);
     default:
       return { ok: false, error: "Unknown action: " + action };
   }
@@ -119,15 +146,15 @@ function jsonResponse(obj) {
 }
 
 /* =========================
- * Spreadsheet & Drive Helpers
+ * Master Registry & Event Resolution
  * ========================= */
 
-function getSpreadsheet() {
-  if (SETTINGS.SPREADSHEET_ID) {
-    return SpreadsheetApp.openById(SETTINGS.SPREADSHEET_ID);
+function getMasterSpreadsheet() {
+  if (SETTINGS.MASTER_SPREADSHEET_ID) {
+    return SpreadsheetApp.openById(SETTINGS.MASTER_SPREADSHEET_ID);
   }
   const active = SpreadsheetApp.getActiveSpreadsheet();
-  if (!active) throw new Error("No spreadsheet found. Set SETTINGS.SPREADSHEET_ID.");
+  if (!active) throw new Error("No master spreadsheet found.");
   return active;
 }
 
@@ -145,41 +172,183 @@ function ensureSheet(ss, name, headers) {
   return sheet;
 }
 
-function getSheets() {
-  const ss = getSpreadsheet();
-  return {
-    ss: ss,
-    registrations: ensureSheet(ss, SETTINGS.SHEET_REGISTRATIONS, REG_HEADERS),
-    config: ensureSheet(ss, SETTINGS.SHEET_CONFIG, ["Segment", "Value JSON", "Updated At"]),
-    segments: ensureSheet(ss, SETTINGS.SHEET_SEGMENTS, ["Segment", "Field", "Value", "Updated At"]),
-    holds: ensureSheet(ss, SETTINGS.SHEET_HOLDS, ["Hold ID", "Expires At", "Created At"]),
-  };
-}
-
 function getOrCreateFolder(parent, name) {
   const it = parent ? parent.getFoldersByName(name) : DriveApp.getFoldersByName(name);
   if (it.hasNext()) return it.next();
   return parent ? parent.createFolder(name) : DriveApp.createFolder(name);
 }
 
-function getDriveFolders() {
-  const root = SETTINGS.DRIVE_FOLDER_ID
-    ? DriveApp.getFolderById(SETTINGS.DRIVE_FOLDER_ID)
-    : getOrCreateFolder(null, SETTINGS.ROOT_FOLDER_NAME);
+function getRootDriveFolder() {
+  return getOrCreateFolder(null, SETTINGS.ROOT_FOLDER_NAME);
+}
+
+function ensureMasterRegistry() {
+  const master = getMasterSpreadsheet();
+  const eventsSheet = ensureSheet(master, SETTINGS.SHEET_EVENTS, EVENTS_HEADERS);
+  const platformSheet = ensureSheet(master, SETTINGS.SHEET_PLATFORM, ["Key", "Value", "Updated At"]);
+
+  // Auto-seed existing default event row if Events tab is empty
+  if (eventsSheet.getLastRow() < 2) {
+    const nowIso = new Date().toISOString();
+    eventsSheet.appendRow([
+      SETTINGS.DEFAULT_EVENT_ID,
+      "CRAZY CRAWLER",
+      "",
+      master.getId(),
+      master.getUrl(),
+      "",
+      "",
+      "Active",
+      true,
+      SETTINGS.DEFAULT_EVENT_PASSCODE_HASH,
+      nowIso,
+      nowIso,
+    ]);
+  }
+  return { master: master, eventsSheet: eventsSheet, platformSheet: platformSheet };
+}
+
+function readEventsRegistry(eventsSheet) {
+  const lastRow = eventsSheet.getLastRow();
+  if (lastRow < 2) return [];
+  const rows = eventsSheet.getRange(2, 1, lastRow - 1, EVENTS_HEADERS.length).getValues();
+  const out = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const id = String(r[0] || "").trim().toUpperCase();
+    if (!id) continue;
+    out.push({
+      rowIndex: i + 2,
+      eventId: id,
+      organizerName: String(r[1] || "").trim(),
+      organizerEmail: String(r[2] || "").trim(),
+      spreadsheetId: String(r[3] || "").trim(),
+      sheetUrl: String(r[4] || "").trim(),
+      driveFolderId: String(r[5] || "").trim(),
+      driveFolderUrl: String(r[6] || "").trim(),
+      status: String(r[7] || "Active").trim(),
+      isDefault: r[8] === true || String(r[8]).toUpperCase() === "TRUE",
+      passcodeHash: String(r[9] || "").trim() || SETTINGS.DEFAULT_EVENT_PASSCODE_HASH,
+      createdAt: String(r[10] || ""),
+      updatedAt: String(r[11] || ""),
+    });
+  }
+  return out;
+}
+
+function getSuperAdminHash(platformSheet) {
+  const lastRow = platformSheet.getLastRow();
+  if (lastRow >= 2) {
+    const rows = platformSheet.getRange(2, 1, lastRow - 1, 2).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      if (String(rows[i][0]).trim() === "superAdminHash" && String(rows[i][1]).trim()) {
+        return String(rows[i][1]).trim().toLowerCase();
+      }
+    }
+  }
+  return SETTINGS.DEFAULT_SUPER_ADMIN_HASH;
+}
+
+function verifySuperAuth(platformSheet, superAuthHash) {
+  const expected = getSuperAdminHash(platformSheet);
+  return String(superAuthHash || "").trim().toLowerCase() === expected;
+}
+
+function sanitizeEventSlug(raw) {
+  return String(raw || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+}
+
+function resolveEventContext(requestedSlug, { allowArchived = false } = {}) {
+  const reg = ensureMasterRegistry();
+  const events = readEventsRegistry(reg.eventsSheet);
+  const cleanSlug = sanitizeEventSlug(requestedSlug || "");
+
+  let meta = null;
+  if (cleanSlug) {
+    meta = events.find(function (ev) {
+      return ev.eventId === cleanSlug;
+    });
+    if (!meta) {
+      throw new Error('Event "' + cleanSlug + '" was not found. Please check your event link.');
+    }
+  } else {
+    meta =
+      events.find(function (ev) {
+        return ev.isDefault;
+      }) || events[0];
+    if (!meta) throw new Error("No default event configured.");
+  }
+
+  if (!allowArchived && String(meta.status || "").toLowerCase() === "archived") {
+    throw new Error('Event "' + meta.eventId + '" has been archived.');
+  }
+
+  const ss =
+    meta.spreadsheetId && meta.spreadsheetId !== reg.master.getId()
+      ? SpreadsheetApp.openById(meta.spreadsheetId)
+      : reg.master;
+
+  const sheets = {
+    ss: ss,
+    registrations: ensureSheet(ss, SETTINGS.SHEET_REGISTRATIONS, REG_HEADERS),
+    config: ensureSheet(ss, SETTINGS.SHEET_CONFIG, ["Segment", "Value JSON", "Updated At"]),
+    segments: ensureSheet(ss, SETTINGS.SHEET_SEGMENTS, ["Segment", "Field", "Value", "Updated At"]),
+    holds: ensureSheet(ss, SETTINGS.SHEET_HOLDS, ["Hold ID", "Expires At", "Created At"]),
+  };
+
   return {
-    root: root,
-    receipts: getOrCreateFolder(root, "Receipts"),
-    assets: getOrCreateFolder(root, "Assets"),
+    master: reg.master,
+    eventsSheet: reg.eventsSheet,
+    platformSheet: reg.platformSheet,
+    meta: meta,
+    sheets: sheets,
   };
 }
 
-function verifyAdminAuth(configMap, authHash) {
+function getEventDriveFolders(ctx) {
+  let eventFolder;
+  if (ctx.meta.driveFolderId) {
+    try {
+      eventFolder = DriveApp.getFolderById(ctx.meta.driveFolderId);
+    } catch (e) {
+      eventFolder = null;
+    }
+  }
+  if (!eventFolder) {
+    const root = getRootDriveFolder();
+    eventFolder = getOrCreateFolder(root, ctx.meta.eventId);
+    // Persist folder ID back to Events registry row
+    ctx.eventsSheet
+      .getRange(ctx.meta.rowIndex, 6, 1, 2)
+      .setValues([[eventFolder.getId(), eventFolder.getUrl()]]);
+    ctx.meta.driveFolderId = eventFolder.getId();
+    ctx.meta.driveFolderUrl = eventFolder.getUrl();
+  }
+  return {
+    root: eventFolder,
+    receipts: getOrCreateFolder(eventFolder, "Receipts"),
+    assets: getOrCreateFolder(eventFolder, "Assets"),
+  };
+}
+
+function verifyOrganizerOrSuperAuth(ctx, configMap, authHash, superAuthHash) {
+  if (superAuthHash && verifySuperAuth(ctx.platformSheet, superAuthHash)) return true;
   const expected =
     (configMap && configMap.access && configMap.access.passcodeHash) ||
-    SETTINGS.DEFAULT_PASSCODE_HASH;
+    ctx.meta.passcodeHash ||
+    SETTINGS.DEFAULT_EVENT_PASSCODE_HASH;
   if (!expected) return true;
   return String(authHash || "").trim().toLowerCase() === String(expected).trim().toLowerCase();
 }
+
+/* =========================
+ * Drive & Sheet Data Helpers
+ * ========================= */
 
 function mimeToExt(mime) {
   if (mime === "image/png") return ".png";
@@ -220,10 +389,6 @@ function saveDataUrlToDrive(folder, dataUrl, baseFileName, makePublicImage) {
   }
   return { id: file.getId(), name: file.getName(), url: file.getUrl() };
 }
-
-/* =========================
- * Config & Sheet Read/Write
- * ========================= */
 
 function readConfigMap(configSheet) {
   const lastRow = configSheet.getLastRow();
@@ -337,9 +502,12 @@ function readAllRegistrations(regSheet) {
   const lastRow = regSheet.getLastRow();
   if (lastRow < 2) return [];
   const lastCol = Math.max(REG_HEADERS.length, regSheet.getLastColumn());
-  const headers = regSheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) {
-    return String(h || "").trim().toLowerCase();
-  });
+  const headers = regSheet
+    .getRange(1, 1, 1, lastCol)
+    .getValues()[0]
+    .map(function (h) {
+      return String(h || "").trim().toLowerCase();
+    });
 
   function col(names, fallback) {
     for (let i = 0; i < headers.length; i++) {
@@ -437,14 +605,15 @@ function purgeAndCountHolds(holdsSheet) {
   return active;
 }
 
-function generatePassCode() {
+function generatePassCode(eventSlug) {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   function chunk(len) {
     let s = "";
     for (let i = 0; i < len; i++) s += chars.charAt(Math.floor(Math.random() * chars.length));
     return s;
   }
-  return "CCW-" + chunk(4) + "-" + chunk(4);
+  const prefix = String(eventSlug || "CCW").replace(/[^A-Z0-9]/g, "").slice(0, 3) || "CCW";
+  return prefix + "-" + chunk(4) + "-" + chunk(4);
 }
 
 /* =========================
@@ -466,7 +635,7 @@ function sendEntryPassViaGmail(entry, configMap, pageUrl) {
   try {
     const brandTitle = (configMap.brand && configMap.brand.title) || "CRAZY CRAWLER";
     const ev = configMap.event || {};
-    const evTitle = ev.title || "BORNEO RC SAFARI";
+    const evTitle = ev.title || "RC EVENT";
     const evDate = ev.dateText || "";
     const evVenue = ev.venue || "";
     const em = configMap.email || {};
@@ -534,10 +703,7 @@ function sendEntryPassViaGmail(entry, configMap, pageUrl) {
         : "") +
       "</p></div>";
 
-    const mailOpts = {
-      name: senderName,
-      htmlBody: htmlBody,
-    };
+    const mailOpts = { name: senderName, htmlBody: htmlBody };
     if (em.replyTo) mailOpts.replyTo = em.replyTo;
 
     MailApp.sendEmail(entry.email, subject, plainBody, mailOpts);
@@ -548,22 +714,28 @@ function sendEntryPassViaGmail(entry, configMap, pageUrl) {
 }
 
 /* =========================
- * Action Handlers
+ * Per-Event Action Handlers
  * ========================= */
 
-function handleView() {
-  const sheets = getSheets();
-  const config = readConfigMap(sheets.config);
-  const allEntries = readAllRegistrations(sheets.registrations);
+function handleView(payload) {
+  const ctx = resolveEventContext(payload.event);
+  const config = readConfigMap(ctx.sheets.config);
+  // Ensure access hash from Events registry is present if Config tab hasn't stored one yet
+  if (!config.access) {
+    config.access = { passcodeHash: ctx.meta.passcodeHash, hideEditButton: false };
+  }
+  const allEntries = readAllRegistrations(ctx.sheets.registrations);
   const roster = buildPublicRoster(allEntries);
-  const activeHolds = purgeAndCountHolds(sheets.holds);
+  const activeHolds = purgeAndCountHolds(ctx.sheets.holds);
 
   return {
     ok: true,
+    eventId: ctx.meta.eventId,
+    organizerName: ctx.meta.organizerName,
     config: config,
     roster: roster,
     activeHolds: activeHolds,
-    sheetUrl: sheets.ss.getUrl(),
+    sheetUrl: ctx.sheets.ss.getUrl(),
     syncedAt: new Date().toISOString(),
   };
 }
@@ -572,19 +744,19 @@ function handleReserve(payload) {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    const sheets = getSheets();
-    const config = readConfigMap(sheets.config);
+    const ctx = resolveEventContext(payload.event);
+    const config = readConfigMap(ctx.sheets.config);
     const maxSlots = (config.event && Number(config.event.maxSlots)) || Number(payload.maxSlots) || 60;
     const holdMinutes = (config.event && Number(config.event.holdMinutes)) || Number(payload.holdMinutes) || 30;
-    const roster = buildPublicRoster(readAllRegistrations(sheets.registrations));
-    const activeHolds = purgeAndCountHolds(sheets.holds);
+    const roster = buildPublicRoster(readAllRegistrations(ctx.sheets.registrations));
+    const activeHolds = purgeAndCountHolds(ctx.sheets.holds);
     if (roster.length + activeHolds >= maxSlots) {
       return { ok: false, error: "Event is currently fully booked." };
     }
     const holdId = "H-" + Utilities.getUuid().slice(0, 8).toUpperCase();
     const now = Date.now();
     const expiresAt = now + holdMinutes * 60 * 1000;
-    sheets.holds.appendRow([holdId, expiresAt, new Date(now).toISOString()]);
+    ctx.sheets.holds.appendRow([holdId, expiresAt, new Date(now).toISOString()]);
     return { ok: true, holdId: holdId, expiresAt: expiresAt };
   } finally {
     lock.releaseLock();
@@ -593,13 +765,13 @@ function handleReserve(payload) {
 
 function handleReleaseHold(payload) {
   if (!payload.holdId) return { ok: true };
-  const sheets = getSheets();
-  const lastRow = sheets.holds.getLastRow();
+  const ctx = resolveEventContext(payload.event);
+  const lastRow = ctx.sheets.holds.getLastRow();
   if (lastRow < 2) return { ok: true };
-  const rows = sheets.holds.getRange(2, 1, lastRow - 1, 1).getValues();
+  const rows = ctx.sheets.holds.getRange(2, 1, lastRow - 1, 1).getValues();
   for (let i = rows.length - 1; i >= 0; i--) {
     if (String(rows[i][0]) === String(payload.holdId)) {
-      sheets.holds.deleteRow(i + 2);
+      ctx.sheets.holds.deleteRow(i + 2);
     }
   }
   return { ok: true };
@@ -609,10 +781,10 @@ function handleSubmit(payload) {
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
-    const sheets = getSheets();
-    const config = readConfigMap(sheets.config);
+    const ctx = resolveEventContext(payload.event);
+    const config = readConfigMap(ctx.sheets.config);
     const incoming = payload.entry || {};
-    const allEntries = readAllRegistrations(sheets.registrations);
+    const allEntries = readAllRegistrations(ctx.sheets.registrations);
 
     const existing = incoming.code
       ? allEntries.find(function (e) {
@@ -626,13 +798,13 @@ function handleSubmit(payload) {
     });
 
     const raceNumber = existing ? existing.raceNumber : maxRaceNum + 1;
-    const passCode = existing ? existing.code : generatePassCode();
+    const passCode = existing ? existing.code : generatePassCode(ctx.meta.eventId);
     const nowIso = new Date().toISOString();
 
     let receiptUrl = existing ? existing.receiptUrl : "";
     let receiptName = existing ? existing.receiptName : "";
     if (incoming.receipt && incoming.receipt.dataUrl) {
-      const folders = getDriveFolders();
+      const folders = getEventDriveFolders(ctx);
       const savedReceipt = saveDataUrlToDrive(
         folders.receipts,
         incoming.receipt.dataUrl,
@@ -650,6 +822,7 @@ function handleSubmit(payload) {
 
     const entryRecord = {
       code: passCode,
+      eventId: ctx.meta.eventId,
       raceNumber: raceNumber,
       name: String(incoming.name || "").trim().toUpperCase(),
       members: Array.isArray(incoming.members) ? incoming.members : [],
@@ -683,20 +856,19 @@ function handleSubmit(payload) {
     ];
 
     if (existing) {
-      sheets.registrations.getRange(existing.rowIndex, 1, 1, REG_HEADERS.length).setValues([rowValues]);
+      ctx.sheets.registrations.getRange(existing.rowIndex, 1, 1, REG_HEADERS.length).setValues([rowValues]);
     } else {
-      sheets.registrations.appendRow(rowValues);
+      ctx.sheets.registrations.appendRow(rowValues);
     }
 
-    if (payload.holdId) handleReleaseHold({ holdId: payload.holdId });
+    if (payload.holdId) handleReleaseHold({ event: ctx.meta.eventId, holdId: payload.holdId });
 
-    // Automatically send Entry Pass email via Gmail!
     if (entryRecord.email && payload.sendEmail !== false) {
       entryRecord.emailDelivery = sendEntryPassViaGmail(entryRecord, config, payload.pageUrl);
     }
 
-    const updatedRoster = buildPublicRoster(readAllRegistrations(sheets.registrations));
-    return { ok: true, entry: entryRecord, roster: updatedRoster };
+    const updatedRoster = buildPublicRoster(readAllRegistrations(ctx.sheets.registrations));
+    return { ok: true, eventId: ctx.meta.eventId, entry: entryRecord, roster: updatedRoster };
   } finally {
     lock.releaseLock();
   }
@@ -705,9 +877,9 @@ function handleSubmit(payload) {
 function handleResendEmail(payload) {
   const code = String(payload.code || "").trim().toUpperCase();
   if (!code) return { ok: false, error: "Pass code is required." };
-  const sheets = getSheets();
-  const config = readConfigMap(sheets.config);
-  const entries = readAllRegistrations(sheets.registrations);
+  const ctx = resolveEventContext(payload.event);
+  const config = readConfigMap(ctx.sheets.config);
+  const entries = readAllRegistrations(ctx.sheets.registrations);
   const found = entries.find(function (e) {
     return e.code.toUpperCase() === code;
   });
@@ -720,8 +892,8 @@ function handleResendEmail(payload) {
 function handleTrack(payload) {
   const code = String(payload.code || "").trim().toUpperCase();
   if (!code) return { ok: false, error: "Pass code is required." };
-  const sheets = getSheets();
-  const entries = readAllRegistrations(sheets.registrations);
+  const ctx = resolveEventContext(payload.event);
+  const entries = readAllRegistrations(ctx.sheets.registrations);
   const found = entries.find(function (e) {
     return e.code.toUpperCase() === code;
   });
@@ -732,8 +904,8 @@ function handleTrack(payload) {
 function handleCheckin(payload) {
   const code = String(payload.code || "").trim().toUpperCase();
   if (!code) return { ok: false, error: "Pass code is required." };
-  const sheets = getSheets();
-  const entries = readAllRegistrations(sheets.registrations);
+  const ctx = resolveEventContext(payload.event);
+  const entries = readAllRegistrations(ctx.sheets.registrations);
   const found = entries.find(function (e) {
     return e.code.toUpperCase() === code;
   });
@@ -742,28 +914,28 @@ function handleCheckin(payload) {
   found.checkedIn = true;
   found.status = "Checked in";
   found.updatedAt = Date.now();
-  sheets.registrations.getRange(found.rowIndex, 10, 1, 2).setValues([["Checked in", true]]);
-  sheets.registrations.getRange(found.rowIndex, 14).setValue(new Date().toISOString());
+  ctx.sheets.registrations.getRange(found.rowIndex, 10, 1, 2).setValues([["Checked in", true]]);
+  ctx.sheets.registrations.getRange(found.rowIndex, 14).setValue(new Date().toISOString());
   return { ok: true, entry: found };
 }
 
-function uploadSegmentAssetsToDrive(segment, data) {
+function uploadSegmentAssetsToDrive(ctx, segment, data) {
   if (!data || typeof data !== "object") return data;
   if (segment === "brand" && data.badgeUrl && data.badgeUrl.indexOf("data:") === 0) {
-    const img = saveDataUrlToDrive(getDriveFolders().assets, data.badgeUrl, "brand_logo_" + Date.now(), true);
+    const img = saveDataUrlToDrive(getEventDriveFolders(ctx).assets, data.badgeUrl, "brand_logo_" + Date.now(), true);
     if (img) data.badgeUrl = img.url;
   }
   if (segment === "banner" && data.bannerUrl && data.bannerUrl.indexOf("data:") === 0) {
-    const img = saveDataUrlToDrive(getDriveFolders().assets, data.bannerUrl, "hero_banner_" + Date.now(), true);
+    const img = saveDataUrlToDrive(getEventDriveFolders(ctx).assets, data.bannerUrl, "hero_banner_" + Date.now(), true);
     if (img) data.bannerUrl = img.url;
   }
   if (segment === "event") {
     if (data.bannerUrl && data.bannerUrl.indexOf("data:") === 0) {
-      const img = saveDataUrlToDrive(getDriveFolders().assets, data.bannerUrl, "hero_banner_" + Date.now(), true);
+      const img = saveDataUrlToDrive(getEventDriveFolders(ctx).assets, data.bannerUrl, "hero_banner_" + Date.now(), true);
       if (img) data.bannerUrl = img.url;
     }
     if (data.paymentQrUrl && data.paymentQrUrl.indexOf("data:") === 0) {
-      const qr = saveDataUrlToDrive(getDriveFolders().assets, data.paymentQrUrl, "payment_qr_" + Date.now(), true);
+      const qr = saveDataUrlToDrive(getEventDriveFolders(ctx).assets, data.paymentQrUrl, "payment_qr_" + Date.now(), true);
       if (qr) data.paymentQrUrl = qr.url;
     }
   }
@@ -771,62 +943,65 @@ function uploadSegmentAssetsToDrive(segment, data) {
 }
 
 function handleSaveConfig(payload) {
-  const sheets = getSheets();
-  const currentConfig = readConfigMap(sheets.config);
-  if (!verifyAdminAuth(currentConfig, payload.authHash)) {
-    return { ok: false, error: "Unauthorized: invalid organiser passcode." };
+  const ctx = resolveEventContext(payload.event, { allowArchived: true });
+  const currentConfig = readConfigMap(ctx.sheets.config);
+  if (!verifyOrganizerOrSuperAuth(ctx, currentConfig, payload.authHash, payload.superAuthHash)) {
+    return { ok: false, error: "Unauthorized: invalid organizer passcode." };
   }
   const segment = String(payload.segment || "").trim();
   const data = payload.data;
   if (!segment || !data) return { ok: false, error: "Segment name and data are required." };
 
-  uploadSegmentAssetsToDrive(segment, data);
-  writeConfigKey(sheets.config, segment, data);
-  const fullConfig = readConfigMap(sheets.config);
-  syncReadableSegmentsSheet(sheets.segments, fullConfig);
+  uploadSegmentAssetsToDrive(ctx, segment, data);
+  writeConfigKey(ctx.sheets.config, segment, data);
+
+  // If organizer changed their passcode, mirror the hash in the Master Events registry
+  if (segment === "access" && data.passcodeHash) {
+    ctx.eventsSheet.getRange(ctx.meta.rowIndex, 10).setValue(data.passcodeHash);
+    ctx.eventsSheet.getRange(ctx.meta.rowIndex, 12).setValue(new Date().toISOString());
+  }
+
+  const fullConfig = readConfigMap(ctx.sheets.config);
+  syncReadableSegmentsSheet(ctx.sheets.segments, fullConfig);
   return { ok: true, config: fullConfig, syncedAt: new Date().toISOString() };
 }
 
 function handleSaveAllConfig(payload) {
-  const sheets = getSheets();
-  const currentConfig = readConfigMap(sheets.config);
-  if (!verifyAdminAuth(currentConfig, payload.authHash)) {
-    return { ok: false, error: "Unauthorized: invalid organiser passcode." };
+  const ctx = resolveEventContext(payload.event, { allowArchived: true });
+  const currentConfig = readConfigMap(ctx.sheets.config);
+  if (!verifyOrganizerOrSuperAuth(ctx, currentConfig, payload.authHash, payload.superAuthHash)) {
+    return { ok: false, error: "Unauthorized: invalid organizer passcode." };
   }
   const segments = payload.segments || {};
   ["brand", "banner", "event", "stages", "rules", "access", "email"].forEach(function (seg) {
     if (segments[seg] !== undefined) {
-      uploadSegmentAssetsToDrive(seg, segments[seg]);
-      writeConfigKey(sheets.config, seg, segments[seg]);
+      uploadSegmentAssetsToDrive(ctx, seg, segments[seg]);
+      writeConfigKey(ctx.sheets.config, seg, segments[seg]);
     }
   });
-  const fullConfig = readConfigMap(sheets.config);
-  syncReadableSegmentsSheet(sheets.segments, fullConfig);
+  const fullConfig = readConfigMap(ctx.sheets.config);
+  syncReadableSegmentsSheet(ctx.sheets.segments, fullConfig);
   return { ok: true, config: fullConfig, syncedAt: new Date().toISOString() };
 }
 
 function handleAdminList(payload) {
-  const sheets = getSheets();
-  const currentConfig = readConfigMap(sheets.config);
-  if (!verifyAdminAuth(currentConfig, payload.authHash)) {
-    return { ok: false, error: "Unauthorized: invalid organiser passcode." };
+  const ctx = resolveEventContext(payload.event, { allowArchived: true });
+  const currentConfig = readConfigMap(ctx.sheets.config);
+  if (!verifyOrganizerOrSuperAuth(ctx, currentConfig, payload.authHash, payload.superAuthHash)) {
+    return { ok: false, error: "Unauthorized: invalid organizer passcode." };
   }
-  const entries = readAllRegistrations(sheets.registrations);
-  return {
-    ok: true,
-    entries: entries,
-    sheetUrl: sheets.ss.getUrl(),
-  };
+  const entries = readAllRegistrations(ctx.sheets.registrations);
+  return { ok: true, entries: entries, sheetUrl: ctx.sheets.ss.getUrl() };
 }
 
 function handleAdminUpdateEntry(payload) {
-  const sheets = getSheets();
-  const currentConfig = readConfigMap(sheets.config);
-  if (!verifyAdminAuth(currentConfig, payload.authHash)) {
-    return { ok: false, error: "Unauthorized: invalid organiser passcode." };
+  const ctx = resolveEventContext(payload.event, { allowArchived: true });
+  const currentConfig = readConfigMap(ctx.sheets.config);
+  if (!verifyOrganizerOrSuperAuth(ctx, currentConfig, payload.authHash, payload.superAuthHash)) {
+    return { ok: false, error: "Unauthorized: invalid organizer passcode." };
   }
   const code = String(payload.code || "").trim().toUpperCase();
-  const entries = readAllRegistrations(sheets.registrations);
+  const entries = readAllRegistrations(ctx.sheets.registrations);
   const found = entries.find(function (e) {
     return e.code.toUpperCase() === code;
   });
@@ -835,23 +1010,24 @@ function handleAdminUpdateEntry(payload) {
   if (payload.status !== undefined) found.status = String(payload.status);
   if (found.status === "Checked in") found.checkedIn = true;
 
-  sheets.registrations.getRange(found.rowIndex, 10, 1, 2).setValues([[found.status, found.checkedIn]]);
-  sheets.registrations.getRange(found.rowIndex, 14).setValue(new Date().toISOString());
+  ctx.sheets.registrations.getRange(found.rowIndex, 10, 1, 2).setValues([[found.status, found.checkedIn]]);
+  ctx.sheets.registrations.getRange(found.rowIndex, 14).setValue(new Date().toISOString());
 
   return {
     ok: true,
     entry: found,
-    roster: buildPublicRoster(readAllRegistrations(sheets.registrations)),
+    roster: buildPublicRoster(readAllRegistrations(ctx.sheets.registrations)),
   };
 }
 
 function handleAdminAddEntry(payload) {
-  const sheets = getSheets();
-  const currentConfig = readConfigMap(sheets.config);
-  if (!verifyAdminAuth(currentConfig, payload.authHash)) {
-    return { ok: false, error: "Unauthorized: invalid organiser passcode." };
+  const ctx = resolveEventContext(payload.event, { allowArchived: true });
+  const currentConfig = readConfigMap(ctx.sheets.config);
+  if (!verifyOrganizerOrSuperAuth(ctx, currentConfig, payload.authHash, payload.superAuthHash)) {
+    return { ok: false, error: "Unauthorized: invalid organizer passcode." };
   }
   return handleSubmit({
+    event: ctx.meta.eventId,
     sendEmail: Boolean(payload.email),
     pageUrl: payload.pageUrl || "",
     entry: {
@@ -865,34 +1041,378 @@ function handleAdminAddEntry(payload) {
 }
 
 function handleAdminDeleteEntry(payload) {
-  const sheets = getSheets();
-  const currentConfig = readConfigMap(sheets.config);
-  if (!verifyAdminAuth(currentConfig, payload.authHash)) {
-    return { ok: false, error: "Unauthorized: invalid organiser passcode." };
+  const ctx = resolveEventContext(payload.event, { allowArchived: true });
+  const currentConfig = readConfigMap(ctx.sheets.config);
+  if (!verifyOrganizerOrSuperAuth(ctx, currentConfig, payload.authHash, payload.superAuthHash)) {
+    return { ok: false, error: "Unauthorized: invalid organizer passcode." };
   }
   const code = String(payload.code || "").trim().toUpperCase();
-  const entries = readAllRegistrations(sheets.registrations);
+  const entries = readAllRegistrations(ctx.sheets.registrations);
   const found = entries.find(function (e) {
     return e.code.toUpperCase() === code;
   });
   if (!found) return { ok: false, error: "Entry not found." };
 
-  sheets.registrations.deleteRow(found.rowIndex);
+  ctx.sheets.registrations.deleteRow(found.rowIndex);
   return {
     ok: true,
-    roster: buildPublicRoster(readAllRegistrations(sheets.registrations)),
+    roster: buildPublicRoster(readAllRegistrations(ctx.sheets.registrations)),
   };
 }
 
 function handleAdminClearEntries(payload) {
-  const sheets = getSheets();
-  const currentConfig = readConfigMap(sheets.config);
-  if (!verifyAdminAuth(currentConfig, payload.authHash)) {
-    return { ok: false, error: "Unauthorized: invalid organiser passcode." };
+  const ctx = resolveEventContext(payload.event, { allowArchived: true });
+  const currentConfig = readConfigMap(ctx.sheets.config);
+  if (!verifyOrganizerOrSuperAuth(ctx, currentConfig, payload.authHash, payload.superAuthHash)) {
+    return { ok: false, error: "Unauthorized: invalid organizer passcode." };
   }
-  const lastRow = sheets.registrations.getLastRow();
-  if (lastRow > 1) {
-    sheets.registrations.deleteRows(2, lastRow - 1);
-  }
+  const lastRow = ctx.sheets.registrations.getLastRow();
+  if (lastRow > 1) ctx.sheets.registrations.deleteRows(2, lastRow - 1);
   return { ok: true, roster: [] };
+}
+
+/* =========================
+ * Super-Admin Platform Handlers (admin.html)
+ * ========================= */
+
+function handleSuperVerify(payload) {
+  const reg = ensureMasterRegistry();
+  if (!verifySuperAuth(reg.platformSheet, payload.superAuthHash)) {
+    return { ok: false, error: "Incorrect Super-Admin master passcode." };
+  }
+  return { ok: true, masterSheetUrl: reg.master.getUrl() };
+}
+
+function handleSuperListEvents(payload) {
+  const reg = ensureMasterRegistry();
+  if (!verifySuperAuth(reg.platformSheet, payload.superAuthHash)) {
+    return { ok: false, error: "Unauthorized: Super-Admin passcode required." };
+  }
+  const events = readEventsRegistry(reg.eventsSheet);
+  const enriched = events.map(function (ev) {
+    let eventTitle = ev.eventId;
+    let brandTitle = ev.organizerName || "CRAZY CRAWLER";
+    let maxSlots = 60;
+    let registeredCount = 0;
+    let regStatus = "open";
+    try {
+      const ss =
+        ev.spreadsheetId && ev.spreadsheetId !== reg.master.getId()
+          ? SpreadsheetApp.openById(ev.spreadsheetId)
+          : reg.master;
+      const cfgSheet = ss.getSheetByName(SETTINGS.SHEET_CONFIG);
+      const regSheet = ss.getSheetByName(SETTINGS.SHEET_REGISTRATIONS);
+      if (cfgSheet) {
+        const cm = readConfigMap(cfgSheet);
+        if (cm.event) {
+          eventTitle = cm.event.title || eventTitle;
+          maxSlots = Number(cm.event.maxSlots) || 60;
+          regStatus = cm.event.status || "open";
+        }
+        if (cm.brand && cm.brand.title) brandTitle = cm.brand.title;
+      }
+      if (regSheet) {
+        registeredCount = buildPublicRoster(readAllRegistrations(regSheet)).length;
+      }
+    } catch (e) {
+      // keep fallback metadata if sheet unreachable
+    }
+    return {
+      eventId: ev.eventId,
+      organizerName: ev.organizerName,
+      organizerEmail: ev.organizerEmail,
+      brandTitle: brandTitle,
+      eventTitle: eventTitle,
+      regStatus: regStatus,
+      registeredCount: registeredCount,
+      maxSlots: maxSlots,
+      sheetUrl: ev.sheetUrl,
+      driveFolderUrl: ev.driveFolderUrl,
+      status: ev.status,
+      isDefault: ev.isDefault,
+      createdAt: ev.createdAt,
+      updatedAt: ev.updatedAt,
+    };
+  });
+
+  return {
+    ok: true,
+    masterSheetUrl: reg.master.getUrl(),
+    events: enriched,
+  };
+}
+
+function handleSuperCreateEvent(payload) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const reg = ensureMasterRegistry();
+    if (!verifySuperAuth(reg.platformSheet, payload.superAuthHash)) {
+      return { ok: false, error: "Unauthorized: Super-Admin passcode required." };
+    }
+
+    const eventId = sanitizeEventSlug(payload.eventId);
+    if (!eventId || eventId.length < 3) {
+      return { ok: false, error: "Event ID must be at least 3 characters (letters, numbers, hyphens)." };
+    }
+
+    const existing = readEventsRegistry(reg.eventsSheet);
+    if (
+      existing.some(function (e) {
+        return e.eventId === eventId;
+      })
+    ) {
+      return { ok: false, error: 'Event ID "' + eventId + '" already exists. Choose a different ID.' };
+    }
+
+    const organizerName = String(payload.organizerName || "EVENT ORGANIZER").trim();
+    const organizerEmail = String(payload.organizerEmail || "").trim().toLowerCase();
+    const eventTitle = String(payload.eventTitle || eventId).trim();
+    const brandTitle = String(payload.brandTitle || organizerName || "CRAZY CRAWLER").trim();
+    const dateText = String(payload.dateText || "TBA").trim();
+    const venue = String(payload.venue || "Sabah").trim();
+    const deadlineText = String(payload.deadlineText || "TBA").trim();
+    const feeAmount = Math.max(0, Number(payload.feeAmount) || 0);
+    const maxSlots = Math.max(1, Number(payload.maxSlots) || 60);
+    const passcodeHash = String(payload.passcodeHash || "").trim() || SETTINGS.DEFAULT_EVENT_PASSCODE_HASH;
+    const setAsDefault = Boolean(payload.isDefault);
+
+    // 1. Create dedicated Google Drive folder for this event
+    const rootFolder = getRootDriveFolder();
+    const eventFolder = getOrCreateFolder(rootFolder, eventId);
+    getOrCreateFolder(eventFolder, "Receipts");
+    getOrCreateFolder(eventFolder, "Assets");
+
+    // 2. Create dedicated Google Sheet for this event & move into event folder
+    const newSs = SpreadsheetApp.create(eventTitle + " — " + organizerName + " (Registration)");
+    try {
+      const ssFile = DriveApp.getFileById(newSs.getId());
+      ssFile.moveTo(eventFolder);
+    } catch (e) {
+      // keep in Drive root if move fails
+    }
+
+    // Repurpose initial "Sheet1" into "Registrations"
+    const firstSheet = newSs.getSheets()[0];
+    firstSheet.setName(SETTINGS.SHEET_REGISTRATIONS);
+    firstSheet.getRange(1, 1, 1, REG_HEADERS.length).setValues([REG_HEADERS]);
+    firstSheet.getRange(1, 1, 1, REG_HEADERS.length).setFontWeight("bold").setBackground("#19191d").setFontColor("#f8f7f4");
+    firstSheet.setFrozenRows(1);
+    const statusRule = SpreadsheetApp.newDataValidation()
+      .requireValueInList(["Confirmed", "Approved", "Awaiting review", "Checked in", "Cancelled"], true)
+      .build();
+    firstSheet.getRange("J2:J300").setDataValidation(statusRule);
+
+    const configSheet = ensureSheet(newSs, SETTINGS.SHEET_CONFIG, ["Segment", "Value JSON", "Updated At"]);
+    const segmentsSheet = ensureSheet(newSs, SETTINGS.SHEET_SEGMENTS, ["Segment", "Field", "Value", "Updated At"]);
+    ensureSheet(newSs, SETTINGS.SHEET_HOLDS, ["Hold ID", "Expires At", "Created At"]);
+
+    // 3. Seed initial event configuration (cloned from defaults or payload template)
+    const initialSegments = {
+      brand: {
+        title: brandTitle,
+        subtitle: "RC CRAWLER · REGISTRATION",
+        badgeUrl: "assets/logo.jpeg",
+      },
+      banner: {
+        bannerUrl: "assets/image.jpeg",
+        bannerAlt: eventTitle + " banner",
+      },
+      event: {
+        id: eventId,
+        title: eventTitle,
+        dateText: dateText,
+        venue: venue,
+        deadlineText: deadlineText,
+        status: "open",
+        bannerUrl: "assets/image.jpeg",
+        bannerAlt: eventTitle + " banner",
+        teamSize: Math.max(1, Number(payload.teamSize) || 1),
+        maxSlots: maxSlots,
+        holdMinutes: 30,
+        currency: String(payload.currency || "RM").trim() || "RM",
+        feeAmount: feeAmount,
+        paymentMode: feeAmount > 0 ? "Both" : "Free",
+        paymentQrUrl: "assets/demo-qr.svg",
+        paymentRecipient: organizerName.toUpperCase(),
+        showRoster: true,
+        nextStartNumber: 101,
+        eventPdfUrl: "",
+      },
+      stages: [
+        { code: "SS1", gates: 10, timeLimitMin: 10 },
+        { code: "SS2", gates: 10, timeLimitMin: 10 },
+        { code: "SS3", gates: 10, timeLimitMin: 10 },
+        { code: "SS4", gates: 10, timeLimitMin: 10 },
+        { code: "SS5", gates: 10, timeLimitMin: 10 },
+      ],
+      rules: {
+        liveBanner: "LIVE EVENT SETTINGS · CLASSIC BS",
+        scoringFormatName: "Classic BS",
+        scoringFormatDesc: "Highest total points wins. Penalty values below are deducted from stage points.",
+        penalties: [
+          { type: "POLE / MARKER", value: "-15 pts / tap" },
+          { type: "OUTRACK", value: "-5 pts / tap" },
+          { type: "ROLL OVER", value: "-10 pts / tap" },
+          { type: "STARTING BOX", value: "-20 pts / tap" },
+        ],
+        penaltyFootnote: "Live values from Main Control.",
+        howScoringWorks: [
+          "FINISH: position points minus recorded penalty deductions (minimum 21 points).",
+          "DNF: fixed at 20 points.",
+          "DNS: 0 points.",
+        ],
+        importantRules: [
+          "Jump Gate is recorded as DNF.",
+          "Penalty values apply consistently across all Special Stages (SS).",
+          "Drivers must complete check-in before Stage SS1 begins.",
+        ],
+      },
+      access: {
+        passcodeHash: passcodeHash,
+        hideEditButton: false,
+      },
+      email: {
+        provider: "apps_script_gmail",
+        fromName: brandTitle,
+        replyTo: organizerEmail,
+      },
+    };
+
+    Object.keys(initialSegments).forEach(function (k) {
+      writeConfigKey(configSheet, k, initialSegments[k]);
+    });
+    syncReadableSegmentsSheet(segmentsSheet, initialSegments);
+
+    // 4. Share dedicated Google Sheet & Drive folder directly with Organizer's Gmail (if given)
+    let sharedWarning = "";
+    if (organizerEmail && organizerEmail.indexOf("@") !== -1) {
+      try {
+        newSs.addEditor(organizerEmail);
+        eventFolder.addEditor(organizerEmail);
+      } catch (e) {
+        sharedWarning = "Could not share with " + organizerEmail + ": " + e.message;
+      }
+    }
+
+    // 5. Clear previous default flag if setAsDefault is true
+    if (setAsDefault && existing.length) {
+      existing.forEach(function (ev) {
+        if (ev.isDefault) reg.eventsSheet.getRange(ev.rowIndex, 9).setValue(false);
+      });
+    }
+
+    // 6. Register new event in Master Events tab
+    const nowIso = new Date().toISOString();
+    reg.eventsSheet.appendRow([
+      eventId,
+      organizerName,
+      organizerEmail,
+      newSs.getId(),
+      newSs.getUrl(),
+      eventFolder.getId(),
+      eventFolder.getUrl(),
+      "Active",
+      setAsDefault,
+      passcodeHash,
+      nowIso,
+      nowIso,
+    ]);
+
+    return {
+      ok: true,
+      event: {
+        eventId: eventId,
+        organizerName: organizerName,
+        organizerEmail: organizerEmail,
+        eventTitle: eventTitle,
+        sheetUrl: newSs.getUrl(),
+        driveFolderUrl: eventFolder.getUrl(),
+        isDefault: setAsDefault,
+      },
+      warning: sharedWarning,
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleSuperUpdateEvent(payload) {
+  const reg = ensureMasterRegistry();
+  if (!verifySuperAuth(reg.platformSheet, payload.superAuthHash)) {
+    return { ok: false, error: "Unauthorized: Super-Admin passcode required." };
+  }
+  const eventId = sanitizeEventSlug(payload.eventId);
+  const events = readEventsRegistry(reg.eventsSheet);
+  const target = events.find(function (e) {
+    return e.eventId === eventId;
+  });
+  if (!target) return { ok: false, error: "Event not found: " + eventId };
+
+  const nowIso = new Date().toISOString();
+  if (payload.organizerName !== undefined) {
+    reg.eventsSheet.getRange(target.rowIndex, 2).setValue(String(payload.organizerName).trim());
+  }
+  if (payload.organizerEmail !== undefined) {
+    const newEmail = String(payload.organizerEmail).trim().toLowerCase();
+    reg.eventsSheet.getRange(target.rowIndex, 3).setValue(newEmail);
+    if (newEmail && newEmail.indexOf("@") !== -1 && target.spreadsheetId !== reg.master.getId()) {
+      try {
+        SpreadsheetApp.openById(target.spreadsheetId).addEditor(newEmail);
+      } catch (e) {
+        // ignore share errors
+      }
+    }
+  }
+  if (payload.status !== undefined) {
+    reg.eventsSheet.getRange(target.rowIndex, 8).setValue(String(payload.status));
+  }
+  if (payload.isDefault === true) {
+    events.forEach(function (ev) {
+      reg.eventsSheet.getRange(ev.rowIndex, 9).setValue(ev.eventId === eventId);
+    });
+  }
+  if (payload.newPasscodeHash) {
+    const newHash = String(payload.newPasscodeHash).trim();
+    reg.eventsSheet.getRange(target.rowIndex, 10).setValue(newHash);
+    // Sync into the event's own Config tab so the event's Edit Mode unlocks with the new passcode
+    const ss =
+      target.spreadsheetId && target.spreadsheetId !== reg.master.getId()
+        ? SpreadsheetApp.openById(target.spreadsheetId)
+        : reg.master;
+    const cfgSheet = ensureSheet(ss, SETTINGS.SHEET_CONFIG, ["Segment", "Value JSON", "Updated At"]);
+    const cm = readConfigMap(cfgSheet);
+    const nextAcc = cm.access || { hideEditButton: false };
+    nextAcc.passcodeHash = newHash;
+    writeConfigKey(cfgSheet, "access", nextAcc);
+  }
+  reg.eventsSheet.getRange(target.rowIndex, 12).setValue(nowIso);
+  return { ok: true };
+}
+
+function handleSuperChangeMasterPasscode(payload) {
+  const reg = ensureMasterRegistry();
+  if (!verifySuperAuth(reg.platformSheet, payload.superAuthHash)) {
+    return { ok: false, error: "Current Super-Admin passcode is incorrect." };
+  }
+  const nextHash = String(payload.newSuperAuthHash || "").trim().toLowerCase();
+  if (!nextHash || nextHash.length < 32) {
+    return { ok: false, error: "Invalid new passcode hash." };
+  }
+  const ps = reg.platformSheet;
+  const nowIso = new Date().toISOString();
+  const lastRow = ps.getLastRow();
+  let updated = false;
+  if (lastRow >= 2) {
+    const keys = ps.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (let i = 0; i < keys.length; i++) {
+      if (String(keys[i][0]).trim() === "superAdminHash") {
+        ps.getRange(i + 2, 2, 1, 2).setValues([[nextHash, nowIso]]);
+        updated = true;
+        break;
+      }
+    }
+  }
+  if (!updated) ps.appendRow(["superAdminHash", nextHash, nowIso]);
+  return { ok: true };
 }
